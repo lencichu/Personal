@@ -228,6 +228,150 @@
     const sonidoDisparo = new Audio('efectos/impacto.mp3'); sonidoDisparo.volume = 0.4;
     const sonidoExplosion = new Audio('efectos/explosion.mp3'); sonidoExplosion.volume = 0.5;
 
+    // --- PERSONAJES SELECCIONABLES ---
+    // Para añadir el sprite de un personaje basta con dejar el PNG (80x80, fondo transparente)
+    // en la ruta indicada en "src". Mientras no exista, se usa a Diego teñido con el color del personaje.
+    const CHARACTERS = [
+        { id: 'diego', name: 'DIEGO', src: 'links/superdiego.png', color: '#00d2ff' },
+        { id: 'gabi',  name: 'GABI',  src: 'links/gabi.png',       color: '#ff0055' },
+        { id: 'nico',  name: 'NICO',  src: 'links/nico.png',       color: '#00ff88' },
+        { id: 'juan',  name: 'JUAN',  src: 'links/juan.png',       color: '#ffaa00' }
+    ];
+    CHARACTERS.forEach(c => {
+        if (c.id === 'diego') { c.img = spriteDiego; return; }
+        c.img = new Image();
+        c.img.onerror = () => { c.missing = true; };
+        c.img.src = c.src;
+    });
+
+    function isImageReady(img) {
+        return img && img.complete && img.naturalWidth !== 0;
+    }
+
+    // Devuelve algo dibujable para el personaje (su sprite o el marcador provisional), o null si aún no hay nada.
+    function getCharacterSprite(c) {
+        if (isImageReady(c.img)) return c.img;
+        if (!isImageReady(spriteDiego)) return null;
+        if (!c.placeholder) {
+            const off = document.createElement('canvas');
+            off.width = spriteDiego.naturalWidth; off.height = spriteDiego.naturalHeight;
+            const o = off.getContext('2d');
+            o.drawImage(spriteDiego, 0, 0);
+            o.globalCompositeOperation = 'source-atop';
+            o.globalAlpha = 0.6; o.fillStyle = c.color; o.fillRect(0, 0, off.width, off.height);
+            c.placeholder = off;
+        }
+        return c.placeholder;
+    }
+
+    function hasOwnSprite(c) {
+        return c.id === 'diego' || isImageReady(c.img);
+    }
+
+    let selectedCharIndex = Math.min(CHARACTERS.length - 1, Math.max(0, parseInt(localStorage.getItem('pangtavia_player') || '0', 10) || 0));
+    let selectedCharacter = CHARACTERS[selectedCharIndex];
+    let pendingStartLevel = 1;
+    let selectOpenedAt = 0;
+    let introAnim = null;
+
+    // Disposición de la pantalla de selección (coordenadas del canvas 800x1200)
+    const SELECT_LAYOUT = {
+        cardW: 330, cardH: 400, spriteSize: 250,
+        cols: [50, 420], rows: [230, 670],
+        back: { x: 250, y: 1100, w: 300, h: 64 }
+    };
+
+    function getCardRect(i) {
+        return { x: SELECT_LAYOUT.cols[i % 2], y: SELECT_LAYOUT.rows[Math.floor(i / 2)], w: SELECT_LAYOUT.cardW, h: SELECT_LAYOUT.cardH };
+    }
+
+    function getCardSpriteRect(i) {
+        const r = getCardRect(i), s = SELECT_LAYOUT.spriteSize;
+        return { x: r.x + (r.w - s) / 2, y: r.y + 40, w: s, h: s };
+    }
+
+    function openCharacterSelect(startLvl) {
+        if (gameState !== 'menu') return;
+        pendingStartLevel = startLvl;
+        unlockAudio();
+        gameState = 'select';
+        selectOpenedAt = performance.now();
+        menuBtns.style.display = 'none';
+    }
+
+    // Los navegadores móviles solo permiten audio tras un toque del usuario: se "desbloquea" aquí,
+    // porque el juego ahora arranca al final de una animación y no directamente desde el toque.
+    function unlockAudio() {
+        try {
+            sonidoDisparo.play().then(() => { sonidoDisparo.pause(); sonidoDisparo.currentTime = 0; }).catch(() => {});
+            sonidoExplosion.play().then(() => { sonidoExplosion.pause(); sonidoExplosion.currentTime = 0; }).catch(() => {});
+        } catch (err) {}
+    }
+
+    function closeCharacterSelect() {
+        if (gameState !== 'select') return;
+        gameState = 'menu';
+        menuBtns.style.display = '';
+    }
+
+    function chooseCharacter(i) {
+        if (gameState !== 'select') return;
+        // Evita que el mismo toque que abrió la pantalla elija personaje
+        if (performance.now() - selectOpenedAt < 250) return;
+        selectedCharIndex = i;
+        selectedCharacter = CHARACTERS[i];
+        localStorage.setItem('pangtavia_player', String(i));
+        const from = getCardSpriteRect(i);
+        introAnim = { start: performance.now(), from: from, charIndex: i };
+        gameState = 'intro';
+    }
+
+    // Tiempos de la animación de entrada (ms)
+    const INTRO_SHRINK = 700, INTRO_HOLD = 350, INTRO_DROP = 350;
+    const INTRO_TOTAL = INTRO_SHRINK + INTRO_HOLD + INTRO_DROP;
+
+    function easeInOut(t) { return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2; }
+    function lerp(a, b, t) { return a + (b - a) * t; }
+
+    // Rectángulo del personaje durante la animación: se encoge hasta el tamaño de juego en el centro
+    // de la pantalla y luego baja a su posición de salida.
+    function getIntroRect(elapsed) {
+        const f = introAnim.from;
+        const size = player.width;
+        const center = { x: canvas.width / 2 - size / 2, y: canvas.height / 2 - size / 2, w: size, h: size };
+        const startPos = { x: 342, y: 1085, w: size, h: size };
+        if (elapsed < INTRO_SHRINK) {
+            const t = easeInOut(elapsed / INTRO_SHRINK);
+            return { x: lerp(f.x, center.x, t), y: lerp(f.y, center.y, t), w: lerp(f.w, size, t), h: lerp(f.h, size, t) };
+        }
+        if (elapsed < INTRO_SHRINK + INTRO_HOLD) return center;
+        const t = easeInOut(Math.min(1, (elapsed - INTRO_SHRINK - INTRO_HOLD) / INTRO_DROP));
+        return { x: lerp(center.x, startPos.x, t), y: lerp(center.y, startPos.y, t), w: size, h: size };
+    }
+
+    function canvasPointFromEvent(e) {
+        const rect = canvas.getBoundingClientRect();
+        return {
+            x: (e.clientX - rect.left - canvas.clientLeft) * canvas.width / canvas.clientWidth,
+            y: (e.clientY - rect.top - canvas.clientTop) * canvas.height / canvas.clientHeight
+        };
+    }
+
+    function pointInRect(p, r) { return p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h; }
+
+    canvas.addEventListener('pointerdown', (e) => {
+        if (gameState !== 'select') return;
+        e.preventDefault();
+        const p = canvasPointFromEvent(e);
+        if (pointInRect(p, SELECT_LAYOUT.back)) {
+            if (performance.now() - selectOpenedAt >= 250) closeCharacterSelect();
+            return;
+        }
+        for (let i = 0; i < CHARACTERS.length; i++) {
+            if (pointInRect(p, getCardRect(i))) { chooseCharacter(i); return; }
+        }
+    });
+
     // --- ESTADO GLOBAL Y DESBLOQUEO DE MISIÓN 2 ---
     let mission2Unlocked = localStorage.getItem('pangtavia_m2_unlocked') === 'true';
     let lockWarningTimer = 0;
@@ -280,7 +424,13 @@
         if(['Space', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.code)) {
             e.preventDefault();
         }
-        if (e.code === 'Enter' && gameState === 'menu') startGame(1);
+        if (e.code === 'Enter' && gameState === 'menu') { openCharacterSelect(1); selectOpenedAt -= 250; }
+        else if (gameState === 'select' && !e.repeat) {
+            if (e.code === 'ArrowLeft' || e.code === 'ArrowRight') selectedCharIndex ^= 1;
+            if (e.code === 'ArrowUp' || e.code === 'ArrowDown') selectedCharIndex ^= 2;
+            if (e.code === 'Enter' || e.code === 'Space') chooseCharacter(selectedCharIndex);
+            if (e.code === 'Escape' || e.code === 'Backspace') closeCharacterSelect();
+        }
         if (e.code === 'KeyP' && gameState === 'playing' && !isGameOver && !victory && !missionTransition) isPaused = !isPaused;
         keys[e.code] = true; 
     });
@@ -318,25 +468,20 @@
 
     function handleMission2Click() {
         if (mission2Unlocked) {
-            startGame(6);
+            openCharacterSelect(6);
         } else {
             lockWarningTimer = 120;
         }
     }
 
-    btnM1.addEventListener('click', () => startGame(1));
-    btnM1.addEventListener('touchstart', (e) => { e.preventDefault(); startGame(1); }, { passive: false });
+    btnM1.addEventListener('click', () => openCharacterSelect(1));
+    btnM1.addEventListener('touchstart', (e) => { e.preventDefault(); openCharacterSelect(1); }, { passive: false });
 
     btnM2.addEventListener('click', handleMission2Click);
     btnM2.addEventListener('touchstart', (e) => { e.preventDefault(); handleMission2Click(); }, { passive: false });
 
     function startGame(startLvl = 1) {
         if (gameState === 'playing') return;
-        
-        try {
-            sonidoDisparo.play().then(() => { sonidoDisparo.pause(); sonidoDisparo.currentTime = 0; }).catch(() => {});
-            sonidoExplosion.play().then(() => { sonidoExplosion.pause(); sonidoExplosion.currentTime = 0; }).catch(() => {});
-        } catch (err) {}
 
         gameState = 'playing'; 
         menuBtns.style.display = 'none'; 
@@ -605,6 +750,111 @@
 
     function triggerInvulnerability() { invulnerable = true; let bi = setInterval(() => { blink = !blink; }, 100); setTimeout(() => { invulnerable = false; blink = false; clearInterval(bi); }, 3000); }
 
+    function drawCharacterInRect(c, r, alpha) {
+        const sprite = getCharacterSprite(c);
+        if (!sprite) return;
+        ctx.save();
+        ctx.imageSmoothingEnabled = false; // pixel art nítido al ampliarlo
+        ctx.globalAlpha = alpha;
+        ctx.drawImage(sprite, r.x, r.y, r.w, r.h);
+        ctx.restore();
+    }
+
+    function drawCharacterCard(i, fade) {
+        const c = CHARACTERS[i];
+        const r = getCardRect(i);
+        const isSel = (i === selectedCharIndex) && gameState === 'select';
+        ctx.save();
+        ctx.globalAlpha = fade;
+        ctx.fillStyle = 'rgba(0, 20, 40, 0.75)';
+        ctx.shadowBlur = isSel ? 30 : 12; ctx.shadowColor = c.color;
+        ctx.fillRect(r.x, r.y, r.w, r.h);
+        ctx.shadowBlur = 0;
+        ctx.strokeStyle = c.color; ctx.lineWidth = isSel ? 6 : 3;
+        ctx.strokeRect(r.x, r.y, r.w, r.h);
+        // brillo pulsante bajo el personaje
+        const sr = getCardSpriteRect(i);
+        const pulse = 0.25 + 0.15 * Math.sin(performance.now() / 300 + i);
+        const g = ctx.createRadialGradient(sr.x + sr.w / 2, sr.y + sr.h * 0.6, 10, sr.x + sr.w / 2, sr.y + sr.h * 0.6, sr.w * 0.6);
+        g.addColorStop(0, c.color); g.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.globalAlpha = fade * pulse; ctx.fillStyle = g; ctx.fillRect(sr.x, sr.y, sr.w, sr.h);
+        ctx.globalAlpha = fade;
+        ctx.textAlign = 'center';
+        ctx.font = "bold 52px 'Courier New'"; ctx.fillStyle = c.color;
+        ctx.shadowBlur = 12; ctx.shadowColor = c.color;
+        ctx.fillText(c.name, r.x + r.w / 2, r.y + r.h - 50);
+        ctx.shadowBlur = 0;
+        if (!hasOwnSprite(c)) {
+            ctx.font = "bold 18px 'Courier New'"; ctx.fillStyle = '#aaa';
+            ctx.fillText('SPRITE PROVISIONAL', r.x + r.w / 2, r.y + r.h - 20);
+        }
+        ctx.restore();
+        // el personaje elegido se dibuja aparte durante la animación
+        if (!(gameState === 'intro' && introAnim && introAnim.charIndex === i)) drawCharacterInRect(c, sr, fade);
+    }
+
+    function drawCharacterSelect() {
+        ctx.save();
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#00d2ff'; ctx.shadowBlur = 18; ctx.shadowColor = '#00d2ff';
+        ctx.font = "bold 58px 'Courier New'";
+        ctx.fillText('ELIGE JUGADOR', canvas.width / 2, 130);
+        ctx.shadowBlur = 0;
+        ctx.font = "26px 'Courier New'"; ctx.fillStyle = '#ffaa00';
+        ctx.fillText(pendingStartLevel >= 6 ? 'MISSION 2' : 'MISSION 1', canvas.width / 2, 180);
+        ctx.restore();
+
+        for (let i = 0; i < CHARACTERS.length; i++) drawCharacterCard(i, 1);
+
+        const b = SELECT_LAYOUT.back;
+        ctx.save();
+        ctx.fillStyle = 'rgba(255, 0, 85, 0.2)'; ctx.fillRect(b.x, b.y, b.w, b.h);
+        ctx.strokeStyle = '#ff0055'; ctx.lineWidth = 3; ctx.strokeRect(b.x, b.y, b.w, b.h);
+        ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.font = "bold 30px 'Courier New'";
+        ctx.fillText('◀ VOLVER', b.x + b.w / 2, b.y + b.h / 2 + 2);
+        ctx.restore();
+    }
+
+    function drawIntro() {
+        const elapsed = performance.now() - introAnim.start;
+        const c = CHARACTERS[introAnim.charIndex];
+        // el resto de tarjetas se desvanece
+        const fade = Math.max(0, 1 - elapsed / (INTRO_SHRINK * 0.6));
+        if (fade > 0) for (let i = 0; i < CHARACTERS.length; i++) drawCharacterCard(i, fade);
+
+        const r = getIntroRect(elapsed);
+        // destello detrás del personaje mientras se encoge
+        ctx.save();
+        const glowA = Math.max(0, 1 - elapsed / INTRO_TOTAL) * 0.6;
+        const g = ctx.createRadialGradient(r.x + r.w / 2, r.y + r.h / 2, 5, r.x + r.w / 2, r.y + r.h / 2, r.w);
+        g.addColorStop(0, c.color); g.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.globalAlpha = glowA; ctx.fillStyle = g;
+        ctx.fillRect(r.x - r.w / 2, r.y - r.h / 2, r.w * 2, r.h * 2);
+        ctx.restore();
+
+        drawCharacterInRect(c, r, 1);
+
+        // nombre del jugador sobre el centro mientras está en pausa
+        if (elapsed > INTRO_SHRINK * 0.5) {
+            const a = Math.min(1, (elapsed - INTRO_SHRINK * 0.5) / 200) * Math.max(0, 1 - Math.max(0, elapsed - INTRO_SHRINK - INTRO_HOLD) / INTRO_DROP);
+            ctx.save();
+            ctx.globalAlpha = a; ctx.textAlign = 'center';
+            ctx.font = "bold 64px 'Courier New'"; ctx.fillStyle = c.color;
+            ctx.shadowBlur = 20; ctx.shadowColor = c.color;
+            ctx.fillText(c.name, canvas.width / 2, canvas.height / 2 - 100);
+            ctx.font = "bold 30px 'Courier New'"; ctx.fillStyle = '#fff'; ctx.shadowBlur = 0;
+            ctx.fillText('READY!', canvas.width / 2, canvas.height / 2 + 120);
+            ctx.restore();
+        }
+
+        if (elapsed >= INTRO_TOTAL) {
+            introAnim = null;
+            gameState = 'menu'; // startGame solo arranca desde un estado distinto de 'playing'
+            startGame(pendingStartLevel);
+        }
+    }
+
     function draw() {
         ctx.clearRect(0, 0, canvas.width, canvas.height);
         if (gameState === 'menu') {
@@ -630,6 +880,10 @@
                 ctx.font = "30px 'Courier New'"; 
                 ctx.fillText(mission2Unlocked ? "SELECT MISSION" : "PRESS MISSION 1", canvas.width/2, 1040);
             }
+        } else if (gameState === 'select') {
+            drawCharacterSelect();
+        } else if (gameState === 'intro') {
+            drawIntro();
         } else {
             if (hasPlatforms() || (isBossLevel() && bossPlatform.exists)) {
                 let activePs = isBossLevel() ? [bossPlatform] : platforms;
@@ -693,9 +947,10 @@
             particles.forEach(p => { ctx.fillStyle = "#ff0055"; ctx.fillRect(p.x, p.y, 3, 3); });
             if (!blink) {
                 ctx.save(); 
-                if (spriteDiego.complete && spriteDiego.naturalWidth !== 0) {
-                    if (player.facing === 'left') { ctx.translate(player.x + player.width, player.y); ctx.scale(-1, 1); ctx.drawImage(spriteDiego, 0, 0, player.width, player.height); }
-                    else ctx.drawImage(spriteDiego, player.x, player.y, player.width, player.height); 
+                const playerSprite = getCharacterSprite(selectedCharacter);
+                if (playerSprite) {
+                    if (player.facing === 'left') { ctx.translate(player.x + player.width, player.y); ctx.scale(-1, 1); ctx.drawImage(playerSprite, 0, 0, player.width, player.height); }
+                    else ctx.drawImage(playerSprite, player.x, player.y, player.width, player.height); 
                 } else {
                     ctx.fillStyle = "#00d2ff";
                     ctx.fillRect(player.x, player.y, player.width, player.height);
@@ -711,7 +966,7 @@
             if (doublePU.falling || doublePU.onGround) { ctx.save(); ctx.globalAlpha = doublePU.onGround?Math.sin(time*5)*0.5+0.5:1; ctx.drawImage(spriteDouble, doublePU.x, doublePU.y, doublePU.width, doublePU.height); ctx.restore(); }
         }
 
-        balls.forEach(b => {
+        if (gameState === 'playing') balls.forEach(b => {
             ctx.save(); ctx.translate(b.x, b.y); ctx.rotate(b.angle);
             if (!isZeroGravityLevel()) {
                 let c = (b.level === 3) ? "#ff0055" : (b.level === 2) ? "#ffaa00" : "#00d2ff";
