@@ -229,13 +229,13 @@
     const sonidoExplosion = new Audio('efectos/explosion.mp3'); sonidoExplosion.volume = 0.5;
 
     // --- PERSONAJES SELECCIONABLES ---
-    // Para añadir el sprite de un personaje basta con dejar el PNG (80x80, fondo transparente)
-    // en la ruta indicada en "src". Mientras no exista, se usa a Diego teñido con el color del personaje.
+    // Cada personaje usa el PNG de "src" (cuadrado, fondo transparente). Si faltara el archivo,
+    // se usa a Diego teñido con el color del personaje. "color" es también el color de su láser.
     const CHARACTERS = [
         { id: 'diego', name: 'DIEGO', src: 'links/superdiego.png', color: '#00d2ff' },
-        { id: 'gabi',  name: 'GABI',  src: 'links/gabi.png',       color: '#ff0055' },
-        { id: 'nico',  name: 'NICO',  src: 'links/nico.png',       color: '#00ff88' },
-        { id: 'juan',  name: 'JUAN',  src: 'links/juan.png',       color: '#ffaa00' }
+        { id: 'gabi',  name: 'GABI',  src: 'links/gabi.png',       color: '#7cff1f' },
+        { id: 'nico',  name: 'NICO',  src: 'links/nico.png',       color: '#e8f000' },
+        { id: 'juan',  name: 'JUAN',  src: 'links/juan.png',       color: '#ff2a55' }
     ];
     CHARACTERS.forEach(c => {
         if (c.id === 'diego') { c.img = spriteDiego; return; }
@@ -402,8 +402,23 @@
 
     const boss = { x: 345, y: 30, width: 110, height: 110, vx: 1.8, health: 20, maxHealth: 20, vulnerable: false, spawnTimer: 0, bossHitBlink: 0, floatY: 0, laserTimer: 0 };
     let bossPlatform = { x: 60, y: 160, width: 680, height: 32, exists: false, stars: [] };
-    let doublePU = { x: 0, y: -60, width: 55, height: 55, falling: false, onGround: false, groundTime: 0, consumed: false };
-    let extraLifePU = { x: 0, y: -50, width: 48, height: 48, falling: false, onGround: false, groundTime: 0, consumed: false };
+    let doublePU = { x: 0, y: -60, width: 50, height: 61, falling: false, onGround: false, groundFrames: 0, consumed: false };
+    let extraLifePU = { x: 0, y: -50, width: 58, height: 46, falling: false, onGround: false, groundFrames: 0, consumed: false };
+
+    // --- TEMPORIZADORES DE JUEGO ---
+    // Cuentan fotogramas de lógica (60 por segundo) y solo avanzan mientras se juega,
+    // así la pausa congela también la caída de power-ups y los cambios de misión.
+    let timers = [];
+    let invulnFrames = 0;
+    function after(frames, fn, onlyLevel) { timers.push({ frames: frames, fn: fn, level: onlyLevel }); }
+    function tickTimers() {
+        const due = [];
+        timers = timers.filter(t => { if (--t.frames <= 0) { due.push(t); return false; } return true; });
+        due.forEach(t => { if (t.level === undefined || t.level === currentLevel) t.fn(); });
+    }
+    function dropPowerUp(p, minX, rangeX) {
+        p.x = Math.random() * rangeX + minX; p.y = -p.height; p.falling = true; p.onGround = false;
+    }
 
     // Plataformas más estrechas (165px en lugar de 240px) para dejar pasar las bolas con fluidez
     const platforms = [
@@ -491,7 +506,10 @@
         score = 0; lives = 3; currentLevel = startLvl; victory = false; isGameOver = false; isPaused = false; missionTransition = false;
         doubleShotActive = (startLvl >= 6);
         extraLifePU.consumed = false; doublePU.consumed = false; bossLasers = [];
-        player.x = 342; player.y = 1085;
+        [extraLifePU, doublePU].forEach(p => { p.falling = p.onGround = false; });
+        timers = []; invulnFrames = 0; invulnerable = false; blink = false;
+        player.x = 342; player.y = 1085; player.vx = 0; player.facing = 'right';
+        scoreElement.innerText = score; livesElement.innerText = lives;
         initLevel(startLvl);
     }
 
@@ -520,13 +538,13 @@
                 balls.push({ x: Math.random()*600+100, y: 150, dx: (Math.random()>0.5?2.2:-2.2)*speedMult, dy: 2, radius: 46, level: 3, angle: 0 });
             }
         }
-        if (lvl === 3 && !extraLifePU.consumed) { extraLifePU.x = Math.random()*650+60; extraLifePU.y = -50; extraLifePU.falling = true; extraLifePU.onGround = false; }
+        if (lvl === 3 && !extraLifePU.consumed) dropPowerUp(extraLifePU, 60, 650);
         if (lvl === 4) { 
             doublePU.consumed = false;
-            setTimeout(() => { doublePU.x = Math.random()*600+100; doublePU.y = -60; doublePU.falling = true; doublePU.onGround = false; }, 2000);
+            after(120, () => dropPowerUp(doublePU, 100, 600), 4);
         }
         if (lvl === 5) { 
-            bossPlatform.exists = true; boss.maxHealth = 20; boss.health = 20; boss.vulnerable = false; boss.vx = 1.8; spawnBossHex(); boss.laserTimer = 0; 
+            bossPlatform.exists = true; boss.maxHealth = 20; boss.health = 20; boss.vulnerable = false; boss.vx = 1.8; boss.floatY = 0; boss.spawnTimer = 0; spawnBossHex(); boss.laserTimer = 0; 
         }
 
         // --- MISIÓN 2 (Niveles 6 a 10) ---
@@ -537,7 +555,7 @@
             }
             if (lvl === 6 && !doubleShotActive) {
                 doublePU.consumed = false;
-                setTimeout(() => { doublePU.x = Math.random()*600+100; doublePU.y = -60; doublePU.falling = true; doublePU.onGround = false; }, 1500);
+                after(90, () => dropPowerUp(doublePU, 100, 600), 6);
             }
         }
         if (lvl === 8) {
@@ -550,10 +568,10 @@
                 balls.push({ x: 100 + i * 145, y: 150, dx: (Math.random()>0.5?2.7:-2.7), dy: 2.5, radius: 44, level: 3, angle: 0 });
             }
             extraLifePU.consumed = false;
-            setTimeout(() => { extraLifePU.x = Math.random()*650+60; extraLifePU.y = -50; extraLifePU.falling = true; extraLifePU.onGround = false; }, 2500);
+            after(150, () => dropPowerUp(extraLifePU, 60, 650), 9);
         }
         if (lvl === 10) {
-            bossPlatform.exists = true; boss.maxHealth = 30; boss.health = 30; boss.vulnerable = false; boss.vx = 2.2; spawnBossHex(); boss.laserTimer = 0;
+            bossPlatform.exists = true; boss.maxHealth = 30; boss.health = 30; boss.vulnerable = false; boss.vx = 2.2; boss.floatY = 0; boss.spawnTimer = 0; spawnBossHex(); boss.laserTimer = 0;
         }
     }
 
@@ -577,7 +595,14 @@
 
     function update() {
         if (lockWarningTimer > 0) lockWarningTimer--;
-        if (isGameOver || isPaused || victory || missionTransition || gameState !== 'playing') return;
+        if (gameState !== 'playing' || isPaused) return;
+        tickTimers();
+        if (gameState !== 'playing' || isGameOver || victory || missionTransition) return;
+        if (invulnFrames > 0) {
+            invulnFrames--;
+            invulnerable = invulnFrames > 0;
+            blink = invulnerable && Math.floor(invulnFrames / 6) % 2 === 0;
+        }
         time += 0.05;
         if (boss.bossHitBlink > 0) boss.bossHitBlink--;
 
@@ -625,11 +650,7 @@
 
             for (let i = bossLasers.length - 1; i >= 0; i--) {
                 let l = bossLasers[i]; l.life--;
-                if (!invulnerable && Math.abs((player.x + player.width/2) - l.x) < 36 && l.life < 40) {
-                    lives--; livesElement.innerText = lives; doubleShotActive = false;
-                    if (lives <= 0) { isGameOver = true; setTimeout(() => location.reload(), 5000); }
-                    else triggerInvulnerability();
-                }
+                if (Math.abs((player.x + player.width/2) - l.x) < 36 && l.life < 40) hitPlayer();
                 if (l.life <= 0) bossLasers.splice(i, 1);
             }
         } else if (balls.length === 0) { 
@@ -643,8 +664,8 @@
         player.x = Math.max(0, Math.min(canvas.width - player.width, player.x));
 
         [extraLifePU, doublePU].forEach(p => {
-            if (p.falling) { p.y += 3.0; if (p.y >= canvas.height - p.height) { p.falling = false; p.onGround = true; p.groundTime = Date.now(); } }
-            if (p.onGround && Date.now() - p.groundTime > 5000) p.onGround = false;
+            if (p.falling) { p.y += 3.0; if (p.y >= canvas.height - p.height) { p.y = canvas.height - p.height; p.falling = false; p.onGround = true; p.groundFrames = 300; } }
+            else if (p.onGround && --p.groundFrames <= 0) p.onGround = false;
             if ((p.falling || p.onGround) && !p.consumed && Math.abs((player.x + player.width/2) - (p.x + p.width/2)) < 68 && Math.abs((player.y + player.height/2) - (p.y + p.height/2)) < 68) {
                 if (p === extraLifePU) { lives++; livesElement.innerText = lives; } else { doubleShotActive = true; }
                 p.falling = p.onGround = false; p.consumed = true; score += 200; scoreElement.innerText = score;
@@ -683,13 +704,15 @@
                             bullets = [];
                             score += 1000;
                             scoreElement.innerText = score;
-                            setTimeout(() => {
+                            after(210, () => {
                                 missionTransition = false;
                                 currentLevel = 6;
                                 initLevel(6);
-                            }, 3500);
+                            });
                         } else if (currentLevel === 10) {
                             victory = true;
+                            bossLasers = [];
+                            after(300, returnToMenu);
                         }
                     }
                 }
@@ -727,10 +750,9 @@
                 });
             }
 
-            if (!invulnerable && Math.abs(b.x - (player.x + player.width/2)) < b.radius + player.hitboxW/2 && b.y + b.radius > player.y + (player.height - player.hitboxH)) {
-                lives--; livesElement.innerText = lives; doubleShotActive = false;
-                if (lives <= 0) { isGameOver = true; setTimeout(() => location.reload(), 5000); }
-                else triggerInvulnerability();
+            if (Math.abs(b.x - (player.x + player.width/2)) < b.radius + player.hitboxW/2 && b.y + b.radius > player.y + (player.height - player.hitboxH)) {
+                hitPlayer();
+                if (isGameOver) break;
             }
 
             for (let j = bullets.length - 1; j >= 0; j--) {
@@ -745,16 +767,52 @@
                 }
             }
         }
-        particles.forEach((p, idx) => { p.x += p.dx; p.y += p.dy; p.life--; if(p.life<=0) particles.splice(idx,1); });
+        for (let i = particles.length - 1; i >= 0; i--) { const p = particles[i]; p.x += p.dx; p.y += p.dy; p.life--; if (p.life <= 0) particles.splice(i, 1); }
     }
 
-    function triggerInvulnerability() { invulnerable = true; let bi = setInterval(() => { blink = !blink; }, 100); setTimeout(() => { invulnerable = false; blink = false; clearInterval(bi); }, 3000); }
+    // Único punto donde el jugador pierde vida: evita restar varias vidas en el mismo instante
+    // y que el contador baje de cero.
+    function hitPlayer() {
+        if (invulnerable || isGameOver) return;
+        lives--; doubleShotActive = false;
+        if (lives <= 0) {
+            lives = 0;
+            isGameOver = true;
+            bullets = []; bossLasers = [];
+            after(240, returnToMenu);
+        } else {
+            invulnFrames = 180; invulnerable = true;
+        }
+        livesElement.innerText = lives;
+    }
+
+    // Tras Game Over o la victoria final se vuelve al menú (antes se recargaba la página).
+    function returnToMenu() {
+        gameState = 'menu';
+        isGameOver = false; victory = false; isPaused = false; missionTransition = false;
+        invulnFrames = 0; invulnerable = false; blink = false;
+        balls = []; bullets = []; particles = []; bossLasers = []; timers = [];
+        bossPlatform.exists = false; boss.vulnerable = false;
+        [extraLifePU, doublePU].forEach(p => { p.falling = p.onGround = false; });
+        currentLevel = 1;
+        canvas.classList.remove('mission2-bg');
+        Object.keys(keys).forEach(k => { keys[k] = false; });
+        document.querySelectorAll('.t-btn.pressed').forEach(b => b.classList.remove('pressed'));
+        ui.style.visibility = 'hidden';
+        touchUi.style.visibility = 'hidden';
+        menuBtns.style.display = '';
+    }
+
+    // Pixel art pequeño se amplía sin suavizar (nítido); imágenes grandes se reducen suavizadas.
+    function setSmoothingFor(img, drawW) {
+        ctx.imageSmoothingEnabled = img.width >= drawW;
+    }
 
     function drawCharacterInRect(c, r, alpha) {
         const sprite = getCharacterSprite(c);
         if (!sprite) return;
         ctx.save();
-        ctx.imageSmoothingEnabled = false; // pixel art nítido al ampliarlo
+        setSmoothingFor(sprite, r.w);
         ctx.globalAlpha = alpha;
         ctx.drawImage(sprite, r.x, r.y, r.w, r.h);
         ctx.restore();
@@ -867,7 +925,7 @@
             ctx.fillText("MOBILE", canvas.width/2, 295);
             
             if (spriteDiego.complete && spriteDiego.naturalWidth !== 0) {
-                ctx.drawImage(spriteDiego, canvas.width/2 - 75, 360, 150, 150);
+                ctx.save(); setSmoothingFor(spriteDiego, 150); ctx.drawImage(spriteDiego, canvas.width/2 - 75, 360, 150, 150); ctx.restore();
             }
 
             if (lockWarningTimer > 0) {
@@ -934,7 +992,7 @@
                     ctx.beginPath(); ctx.ellipse(boss.x+28, bY+105, 13, 18+Math.sin(time*10)*8, 0, 0, Math.PI*2); ctx.ellipse(boss.x+82, bY+105, 13, 18+Math.sin(time*10)*8, 0, 0, Math.PI*2); ctx.fill();
                 }
                 if (boss.bossHitBlink > 0 && Math.floor(time*10)%2===0) ctx.globalAlpha = 0.3;
-                if (spriteVillano.complete && spriteVillano.naturalWidth !== 0) ctx.drawImage(spriteVillano, boss.x, bY, boss.width, boss.height);
+                if (spriteVillano.complete && spriteVillano.naturalWidth !== 0) { setSmoothingFor(spriteVillano, boss.width); ctx.drawImage(spriteVillano, boss.x, bY, boss.width, boss.height); }
                 else { ctx.fillStyle = "red"; ctx.fillRect(boss.x, bY, boss.width, boss.height); }
                 ctx.restore();
                 if (boss.vulnerable) { 
@@ -949,6 +1007,7 @@
                 ctx.save(); 
                 const playerSprite = getCharacterSprite(selectedCharacter);
                 if (playerSprite) {
+                    setSmoothingFor(playerSprite, player.width);
                     if (player.facing === 'left') { ctx.translate(player.x + player.width, player.y); ctx.scale(-1, 1); ctx.drawImage(playerSprite, 0, 0, player.width, player.height); }
                     else ctx.drawImage(playerSprite, player.x, player.y, player.width, player.height); 
                 } else {
@@ -958,9 +1017,9 @@
                 ctx.restore();
             }
             bullets.forEach(b => {
-                ctx.save(); ctx.shadowBlur = 15; ctx.shadowColor = '#00d2ff'; ctx.strokeStyle = 'rgba(0, 210, 255, 0.9)'; ctx.lineWidth = 6;
+                ctx.save(); ctx.shadowBlur = 15; ctx.shadowColor = selectedCharacter.color; ctx.strokeStyle = selectedCharacter.color; ctx.globalAlpha = 0.9; ctx.lineWidth = 6;
                 ctx.beginPath(); ctx.moveTo(b.x, b.y); ctx.lineTo(b.x, b.originY); ctx.stroke();
-                ctx.shadowBlur = 0; ctx.strokeStyle = '#fff'; ctx.lineWidth = 3.5; ctx.beginPath(); ctx.moveTo(b.x, b.y); ctx.lineTo(b.x, b.originY); ctx.stroke(); ctx.restore();
+                ctx.shadowBlur = 0; ctx.globalAlpha = 1; ctx.strokeStyle = '#fff'; ctx.lineWidth = 3.5; ctx.beginPath(); ctx.moveTo(b.x, b.y); ctx.lineTo(b.x, b.originY); ctx.stroke(); ctx.restore();
             });
             if (extraLifePU.falling || extraLifePU.onGround) { ctx.save(); ctx.globalAlpha = extraLifePU.onGround?Math.sin(time*5)*0.5+0.5:1; ctx.drawImage(spriteVidaExtra, extraLifePU.x, extraLifePU.y, extraLifePU.width, extraLifePU.height); ctx.restore(); }
             if (doublePU.falling || doublePU.onGround) { ctx.save(); ctx.globalAlpha = doublePU.onGround?Math.sin(time*5)*0.5+0.5:1; ctx.drawImage(spriteDouble, doublePU.x, doublePU.y, doublePU.width, doublePU.height); ctx.restore(); }
@@ -995,10 +1054,21 @@
         if (victory) { ctx.fillStyle = "rgba(0,0,0,0.85)"; ctx.fillRect(0,0,canvas.width,canvas.height); ctx.font = "bold 56px Courier New"; ctx.fillStyle = "#00ff88"; ctx.textAlign = "center"; ctx.fillText("MISSION ACCOMPLISHED", canvas.width/2, canvas.height/2); }
         if (isGameOver) { ctx.fillStyle = "rgba(0,0,0,0.85)"; ctx.fillRect(0,0,canvas.width,canvas.height); ctx.font = "bold 64px Courier New"; ctx.fillStyle = "#ff0055"; ctx.textAlign = "center"; ctx.fillText("GAME OVER", canvas.width/2, canvas.height/2); }
         if (isPaused) { ctx.fillStyle = "rgba(0,0,0,0.5)"; ctx.fillRect(0,0,canvas.width,canvas.height); ctx.font = "bold 90px Courier New"; ctx.fillStyle = "#00d2ff"; ctx.textAlign = "center"; ctx.shadowBlur = 20; ctx.shadowColor = "#00d2ff"; ctx.fillText("PAUSE", canvas.width/2, canvas.height/2); ctx.shadowBlur = 0; }
-        requestAnimationFrame(draw);
-        update();
     }
-    draw();
+
+    // La lógica avanza en pasos fijos de 1/60 s, independientemente de los Hz de la pantalla
+    // (antes en móviles de 120 Hz todo iba al doble de velocidad).
+    const STEP_MS = 1000 / 60;
+    let lastFrameTime = null, stepAccumulator = 0;
+    function frame(now) {
+        if (lastFrameTime === null) lastFrameTime = now;
+        stepAccumulator += Math.min(now - lastFrameTime, 250); // tope tras volver de segundo plano
+        lastFrameTime = now;
+        while (stepAccumulator >= STEP_MS) { update(); stepAccumulator -= STEP_MS; }
+        draw();
+        requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
 </script>
 </body>
 </html>
