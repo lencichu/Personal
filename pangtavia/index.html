@@ -228,6 +228,12 @@
     const sonidoDisparo = new Audio('efectos/impacto.mp3'); sonidoDisparo.volume = 0.4;
     const sonidoExplosion = new Audio('efectos/explosion.mp3'); sonidoExplosion.volume = 0.5;
 
+    // localStorage puede no estar disponible (modo privado, visores embebidos): el juego sigue sin guardar.
+    const store = {
+        get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+        set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+    };
+
     // --- PERSONAJES SELECCIONABLES ---
     // Cada personaje usa el PNG de "src" (cuadrado, fondo transparente). Si faltara el archivo,
     // se usa a Diego teñido con el color del personaje. "color" es también el color de su láser.
@@ -268,7 +274,7 @@
         return c.id === 'diego' || isImageReady(c.img);
     }
 
-    let selectedCharIndex = Math.min(CHARACTERS.length - 1, Math.max(0, parseInt(localStorage.getItem('pangtavia_player') || '0', 10) || 0));
+    let selectedCharIndex = Math.min(CHARACTERS.length - 1, Math.max(0, parseInt(store.get('pangtavia_player') || '0', 10) || 0));
     let selectedCharacter = CHARACTERS[selectedCharIndex];
     let pendingStartLevel = 1;
     let selectOpenedAt = 0;
@@ -320,7 +326,7 @@
         if (performance.now() - selectOpenedAt < 250) return;
         selectedCharIndex = i;
         selectedCharacter = CHARACTERS[i];
-        localStorage.setItem('pangtavia_player', String(i));
+        store.set('pangtavia_player', String(i));
         const from = getCardSpriteRect(i);
         introAnim = { start: performance.now(), from: from, charIndex: i };
         gameState = 'intro';
@@ -373,7 +379,7 @@
     });
 
     // --- ESTADO GLOBAL Y DESBLOQUEO DE MISIÓN 2 ---
-    let mission2Unlocked = localStorage.getItem('pangtavia_m2_unlocked') === 'true';
+    let mission2Unlocked = store.get('pangtavia_m2_unlocked') === 'true';
     let lockWarningTimer = 0;
 
     function updateMission2Button() {
@@ -696,7 +702,7 @@
                     if (boss.health <= 0) {
                         if (currentLevel === 5) {
                             mission2Unlocked = true;
-                            localStorage.setItem('pangtavia_m2_unlocked', 'true');
+                            store.set('pangtavia_m2_unlocked', 'true');
                             updateMission2Button();
 
                             missionTransition = true;
