@@ -225,6 +225,9 @@
     const spriteVidaExtra = new Image(); spriteVidaExtra.src = 'links/vidaextra.png';
     const spriteDouble = new Image(); spriteDouble.src = 'links/disparo.png';
     const spriteVillano = new Image(); spriteVillano.src = 'links/villano.png';
+    const fondo = new Image(); fondo.src = 'links/fondo.png';
+    // Opacidad de la imagen de fondo: baja para que bolas, rayos y personaje se distingan bien.
+    const FONDO_ALPHA = 0.3;
     const sonidoDisparo = new Audio('efectos/impacto.mp3'); sonidoDisparo.volume = 0.4;
     const sonidoExplosion = new Audio('efectos/explosion.mp3'); sonidoExplosion.volume = 0.5;
 
@@ -1116,6 +1119,9 @@
 
     function draw() {
         ctx.clearRect(0, 0, canvas.width, canvas.height);
+        if (fondo.complete && fondo.naturalWidth !== 0) {
+            ctx.save(); ctx.globalAlpha = FONDO_ALPHA; ctx.drawImage(fondo, 0, 0, canvas.width, canvas.height); ctx.restore();
+        }
         if (gameState === 'menu') {
             drawMenuBall();
             ctx.textAlign = "center"; 
