@@ -599,8 +599,34 @@
         return currentLevel === 4 || currentLevel === 5 || currentLevel === 9 || currentLevel === 10;
     }
 
+    // Bola decorativa del menú: rebota por el fondo con la misma física que las bolas del juego.
+    const menuBall = { x: 160, y: 700, dx: 3.2, dy: -4, radius: 70, angle: 0 };
+    function updateMenuBall() {
+        const b = menuBall;
+        b.x += b.dx; b.y += b.dy; b.dy += 0.18; b.angle += 0.02;
+        if (b.x - b.radius < 0) { b.x = b.radius; b.dx = Math.abs(b.dx); }
+        if (b.x + b.radius > canvas.width) { b.x = canvas.width - b.radius; b.dx = -Math.abs(b.dx); }
+        if (b.y + b.radius > canvas.height) { b.y = canvas.height - b.radius; b.dy = -16.5; }
+    }
+    function drawMenuBall() {
+        const b = menuBall;
+        // sombra en el suelo, más pequeña cuanto más alta está la bola
+        const h = Math.min(1, (canvas.height - b.y - b.radius) / 700);
+        ctx.save();
+        ctx.fillStyle = "rgba(255, 0, 85, " + (0.35 * (1 - h)) + ")";
+        ctx.beginPath(); ctx.ellipse(b.x, canvas.height - 8, b.radius * (1 - 0.5 * h), 10 * (1 - 0.5 * h), 0, 0, Math.PI * 2); ctx.fill();
+        ctx.translate(b.x, b.y); ctx.rotate(b.angle);
+        ctx.shadowBlur = 30; ctx.shadowColor = "#ff0055";
+        const g = ctx.createRadialGradient(-b.radius * 0.3, -b.radius * 0.3, 5, 0, 0, b.radius);
+        g.addColorStop(0, "#ff0055"); g.addColorStop(1, "#000");
+        ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, b.radius, 0, Math.PI * 2); ctx.fill();
+        ctx.shadowBlur = 0; ctx.strokeStyle = "#fff"; ctx.lineWidth = 3; ctx.stroke();
+        ctx.restore();
+    }
+
     function update() {
         if (lockWarningTimer > 0) lockWarningTimer--;
+        if (gameState === 'menu') updateMenuBall();
         if (gameState !== 'playing' || isPaused) return;
         tickTimers();
         if (gameState !== 'playing' || isGameOver || victory || missionTransition) return;
@@ -922,6 +948,7 @@
     function draw() {
         ctx.clearRect(0, 0, canvas.width, canvas.height);
         if (gameState === 'menu') {
+            drawMenuBall();
             ctx.textAlign = "center"; 
             ctx.fillStyle = "#00d2ff"; 
             ctx.font = "bold 76px 'Courier New'"; 
@@ -930,9 +957,6 @@
             ctx.fillStyle = "#ff0055";
             ctx.fillText("MOBILE", canvas.width/2, 295);
             
-            if (spriteDiego.complete && spriteDiego.naturalWidth !== 0) {
-                ctx.save(); setSmoothingFor(spriteDiego, 150); ctx.drawImage(spriteDiego, canvas.width/2 - 75, 360, 150, 150); ctx.restore();
-            }
 
             if (lockWarningTimer > 0) {
                 ctx.fillStyle = "#ff0055";
