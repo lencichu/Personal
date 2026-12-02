@@ -238,10 +238,10 @@
     // Cada personaje usa el PNG de "src" (cuadrado, fondo transparente). Si faltara el archivo,
     // se usa a Diego teñido con el color del personaje. "color" es también el color de su láser.
     const CHARACTERS = [
-        { id: 'diego', name: 'DIEGO', src: 'links/superdiego.png', color: '#00d2ff' },
-        { id: 'gabi',  name: 'GABI',  src: 'links/gabi.png',       color: '#7cff1f' },
-        { id: 'nico',  name: 'NICO',  src: 'links/nico.png',       color: '#e8f000' },
-        { id: 'juan',  name: 'JUAN',  src: 'links/juan.png',       color: '#ff2a55' }
+        { id: 'diego', name: 'DIEGO', src: 'links/superdiego.png', color: '#00d2ff', weapon: 'simple', weaponName: 'RAYO SIMPLE' },
+        { id: 'gabi',  name: 'GABI',  src: 'links/gabi.png',       color: '#7cff1f', weapon: 'double', weaponName: 'RAYO DOBLE' },
+        { id: 'nico',  name: 'NICO',  src: 'links/nico.png',       color: '#e8f000', weapon: 'burst',  weaponName: 'RÁFAGA CORTA' },
+        { id: 'juan',  name: 'JUAN',  src: 'links/juan.png',       color: '#ff2a55', weapon: 'sticky', weaponName: 'RAYO FIJO' }
     ];
     CHARACTERS.forEach(c => {
         if (c.id === 'diego') { c.img = spriteDiego; return; }
@@ -268,10 +268,6 @@
             c.placeholder = off;
         }
         return c.placeholder;
-    }
-
-    function hasOwnSprite(c) {
-        return c.id === 'diego' || isImageReady(c.img);
     }
 
     let selectedCharIndex = Math.min(CHARACTERS.length - 1, Math.max(0, parseInt(store.get('pangtavia_player') || '0', 10) || 0));
@@ -513,7 +509,7 @@
         doubleShotActive = (startLvl >= 6);
         extraLifePU.consumed = false; doublePU.consumed = false; bossLasers = [];
         [extraLifePU, doublePU].forEach(p => { p.falling = p.onGround = false; });
-        timers = []; invulnFrames = 0; invulnerable = false; blink = false;
+        timers = []; invulnFrames = 0; invulnerable = false; blink = false; fireCooldown = 0;
         player.x = 342; player.y = 1085; player.vx = 0; player.facing = 'right';
         scoreElement.innerText = score; livesElement.innerText = lives;
         initLevel(startLvl);
@@ -597,6 +593,81 @@
 
     function isZeroGravityLevel() {
         return currentLevel === 4 || currentLevel === 5 || currentLevel === 9 || currentLevel === 10;
+    }
+
+    // --- ARMAS ---
+    // simple: un rayo (doble con el power-up LASER BEAM).
+    // double: dos rayos paralelos (tres con el power-up).
+    // sticky: un rayo que se queda fijo arriba hasta que lo toca una bola (dos a la vez con el power-up).
+    // burst:  abanico de rayos cortos y rápidos, disparo continuo (cinco por ráfaga con el power-up).
+    let fireCooldown = 0;
+    function makeRay(type, x, dx) {
+        const y = player.y + 15;
+        return { type: type, x: x, y: y, originY: y, dx: dx, speed: 22 };
+    }
+    function fireWeapon() {
+        const bX = player.x + player.width / 2;
+        const w = selectedCharacter.weapon;
+        const shots = [];
+        if (w === 'simple') {
+            if (bullets.length > 0) return;
+            if (doubleShotActive) shots.push(makeRay('ray', bX - 7, -0.55), makeRay('ray', bX + 7, 0.55));
+            else shots.push(makeRay('ray', bX, 0));
+        } else if (w === 'double') {
+            if (bullets.length > 0) return;
+            shots.push(makeRay('ray', bX - 18, 0), makeRay('ray', bX + 18, 0));
+            if (doubleShotActive) shots.push(makeRay('ray', bX, 0));
+        } else if (w === 'sticky') {
+            if (bullets.length >= (doubleShotActive ? 2 : 1)) return;
+            shots.push(makeRay('sticky', bX, 0));
+            fireCooldown = 15;
+        } else if (w === 'burst') {
+            const spread = doubleShotActive ? [-3, -1.5, 0, 1.5, 3] : [-1.8, 0, 1.8];
+            spread.forEach(dx => {
+                const r = makeRay('bolt', bX + dx * 4, dx);
+                r.speed = 24; r.len = 46; r.originY = null;
+                shots.push(r);
+            });
+            fireCooldown = 16;
+        }
+        bullets.push(...shots);
+        const snd = sonidoDisparo.cloneNode();
+        if (w === 'burst') snd.volume = 0.25;
+        snd.play().catch(()=>{});
+    }
+    function bulletHitsBall(bul, b) {
+        if (bul.type === 'bolt') {
+            // rayo corto: solo cuenta el tramo que ocupa
+            return Math.abs(b.x - bul.x) < b.radius + 6 && bul.y < b.y + b.radius && bul.y + bul.len > b.y - b.radius;
+        }
+        // rayos largos (también el fijo): toda la línea desde la punta hasta donde se disparó
+        return Math.abs(b.x - bul.x) < b.radius + 8 && bul.y < b.y + b.radius && b.y < bul.originY;
+    }
+    function drawBullet(b) {
+        const color = selectedCharacter.color;
+        ctx.save();
+        if (b.type === 'bolt') {
+            const k = b.len / b.speed;
+            const x2 = b.x - b.dx * k, y2 = b.y + b.len;
+            ctx.lineCap = 'round';
+            ctx.shadowBlur = 14; ctx.shadowColor = color; ctx.strokeStyle = color; ctx.lineWidth = 7;
+            ctx.beginPath(); ctx.moveTo(b.x, b.y); ctx.lineTo(x2, y2); ctx.stroke();
+            ctx.shadowBlur = 0; ctx.strokeStyle = '#fff'; ctx.lineWidth = 3;
+            ctx.beginPath(); ctx.moveTo(b.x, b.y); ctx.lineTo(x2, y2); ctx.stroke();
+        } else {
+            const pulse = b.fixed ? 0.6 + 0.4 * Math.sin(time * 12) : 0.9;
+            ctx.shadowBlur = b.fixed ? 22 : 15; ctx.shadowColor = color; ctx.strokeStyle = color;
+            ctx.globalAlpha = pulse; ctx.lineWidth = b.fixed ? 8 : 6;
+            ctx.beginPath(); ctx.moveTo(b.x, b.y); ctx.lineTo(b.x, b.originY); ctx.stroke();
+            ctx.shadowBlur = 0; ctx.globalAlpha = 1; ctx.strokeStyle = '#fff'; ctx.lineWidth = 3.5;
+            ctx.beginPath(); ctx.moveTo(b.x, b.y); ctx.lineTo(b.x, b.originY); ctx.stroke();
+            if (b.fixed) {
+                // anclaje del rayo fijo arriba
+                ctx.fillStyle = color; ctx.shadowBlur = 15; ctx.shadowColor = color;
+                ctx.fillRect(b.x - 14, b.y, 28, 7);
+            }
+        }
+        ctx.restore();
     }
 
     // Bola decorativa del menú: rebota por el fondo con la misma física que las bolas del juego.
@@ -704,22 +775,27 @@
             }
         });
 
-        if (keys['Space'] && bullets.length === 0) {
-            sonidoDisparo.cloneNode().play().catch(()=>{});
-            let bX = player.x + player.width/2; 
-            if (doubleShotActive) { 
-                bullets.push({ x: bX - 7, y: player.y + 15, originY: player.y + 15, dx: -0.55 }); 
-                bullets.push({ x: bX + 7, y: player.y + 15, originY: player.y + 15, dx: 0.55 }); 
-            } else {
-                bullets.push({ x: bX, y: player.y + 15, originY: player.y + 15, dx: 0 });
-            }
-        }
+        if (fireCooldown > 0) fireCooldown--;
+        if (keys['Space'] && fireCooldown === 0) fireWeapon();
 
         for (let i = bullets.length - 1; i >= 0; i--) {
-            let bul = bullets[i]; bul.y -= 22; bul.x += bul.dx;
+            let bul = bullets[i];
+            if (bul.fixed) {
+                // Rayo fijo de Juan: sigue ahí hasta que lo toca una bola. Si no queda ninguna bola
+                // (fase final del jefe) desaparece enseguida para no dejar al jugador sin disparo.
+                bul.fixedFrames++;
+                if (balls.length === 0 && bul.fixedFrames > 45) bullets.splice(i, 1);
+                continue;
+            }
+            bul.y -= bul.speed; bul.x += bul.dx;
             if (hasPlatforms() || (isBossLevel() && bossPlatform.exists)) {
                 let activePs = isBossLevel() ? [bossPlatform] : platforms;
-                activePs.forEach(p => { if (bul.x > p.x && bul.x < p.x + p.width && bul.y < p.y + p.height && bul.y > p.y) bul.y = -100; });
+                activePs.forEach(p => {
+                    if (bul.x > p.x && bul.x < p.x + p.width && bul.y < p.y + p.height && bul.y > p.y) {
+                        if (bul.type === 'sticky') { bul.y = p.y + p.height; bul.fixed = true; bul.fixedFrames = 0; }
+                        else bul.dead = true;
+                    }
+                });
             }
             if (isBossLevel() && bul.x > boss.x && bul.x < boss.x + boss.width && bul.y < boss.y + boss.height + boss.floatY && bul.y > boss.y + boss.floatY) {
                 if (boss.vulnerable) { 
@@ -748,9 +824,11 @@
                         }
                     }
                 }
-                bul.y = -100;
+                bul.dead = true;
             }
-            if (bul.y < 0 || bul.x < 0 || bul.x > canvas.width) bullets.splice(i, 1);
+            if (!bul.dead && bul.type === 'sticky' && bul.y <= 0) { bul.y = 0; bul.fixed = true; bul.fixedFrames = 0; }
+            const offTop = bul.type === 'bolt' ? bul.y + bul.len < 0 : bul.y < 0;
+            if (bul.dead || offTop || bul.x < 0 || bul.x > canvas.width) bullets.splice(i, 1);
         }
 
         for (let i = balls.length - 1; i >= 0; i--) {
@@ -789,7 +867,7 @@
 
             for (let j = bullets.length - 1; j >= 0; j--) {
                 let bul = bullets[j];
-                if (Math.abs(b.x - bul.x) < b.radius + 8 && bul.y < b.y + b.radius && b.y < bul.originY) {
+                if (bulletHitsBall(bul, b)) {
                     sonidoExplosion.cloneNode().play().catch(()=>{}); bullets.splice(j, 1); score += 100; scoreElement.innerText = score;
                     if (b.level > 1) {
                         let newRad = b.radius * (isZeroGravityLevel() ? 0.7 : 0.6);
@@ -874,10 +952,8 @@
         ctx.shadowBlur = 12; ctx.shadowColor = c.color;
         ctx.fillText(c.name, r.x + r.w / 2, r.y + r.h - 50);
         ctx.shadowBlur = 0;
-        if (!hasOwnSprite(c)) {
-            ctx.font = "bold 18px 'Courier New'"; ctx.fillStyle = '#aaa';
-            ctx.fillText('SPRITE PROVISIONAL', r.x + r.w / 2, r.y + r.h - 20);
-        }
+        ctx.font = "bold 20px 'Courier New'"; ctx.fillStyle = '#ddd';
+        ctx.fillText(c.weaponName, r.x + r.w / 2, r.y + r.h - 20);
         ctx.restore();
         // el personaje elegido se dibuja aparte durante la animación
         if (!(gameState === 'intro' && introAnim && introAnim.charIndex === i)) drawCharacterInRect(c, sr, fade);
@@ -1046,11 +1122,7 @@
                 }
                 ctx.restore();
             }
-            bullets.forEach(b => {
-                ctx.save(); ctx.shadowBlur = 15; ctx.shadowColor = selectedCharacter.color; ctx.strokeStyle = selectedCharacter.color; ctx.globalAlpha = 0.9; ctx.lineWidth = 6;
-                ctx.beginPath(); ctx.moveTo(b.x, b.y); ctx.lineTo(b.x, b.originY); ctx.stroke();
-                ctx.shadowBlur = 0; ctx.globalAlpha = 1; ctx.strokeStyle = '#fff'; ctx.lineWidth = 3.5; ctx.beginPath(); ctx.moveTo(b.x, b.y); ctx.lineTo(b.x, b.originY); ctx.stroke(); ctx.restore();
-            });
+            bullets.forEach(drawBullet);
             if (extraLifePU.falling || extraLifePU.onGround) { ctx.save(); ctx.globalAlpha = extraLifePU.onGround?Math.sin(time*5)*0.5+0.5:1; ctx.drawImage(spriteVidaExtra, extraLifePU.x, extraLifePU.y, extraLifePU.width, extraLifePU.height); ctx.restore(); }
             if (doublePU.falling || doublePU.onGround) { ctx.save(); ctx.globalAlpha = doublePU.onGround?Math.sin(time*5)*0.5+0.5:1; ctx.drawImage(spriteDouble, doublePU.x, doublePU.y, doublePU.width, doublePU.height); ctx.restore(); }
         }
