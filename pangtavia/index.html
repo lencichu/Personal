@@ -238,10 +238,10 @@
     // Cada personaje usa el PNG de "src" (cuadrado, fondo transparente). Si faltara el archivo,
     // se usa a Diego teñido con el color del personaje. "color" es también el color de su láser.
     const CHARACTERS = [
-        { id: 'diego', name: 'DIEGO', src: 'links/superdiego.png', color: '#00d2ff', weapon: 'simple', weaponName: 'RAYO SIMPLE' },
-        { id: 'gabi',  name: 'GABI',  src: 'links/gabi.png',       color: '#7cff1f', weapon: 'double', weaponName: 'RAYO DOBLE' },
-        { id: 'nico',  name: 'NICO',  src: 'links/nico.png',       color: '#e8f000', weapon: 'burst',  weaponName: 'RÁFAGA CORTA' },
-        { id: 'juan',  name: 'JUAN',  src: 'links/juan.png',       color: '#ff2a55', weapon: 'sticky', weaponName: 'RAYO FIJO' }
+        { id: 'diego', name: 'DIEGO', src: 'links/superdiego.png', color: '#00d2ff' },
+        { id: 'gabi',  name: 'GABI',  src: 'links/gabi.png',       color: '#7cff1f' },
+        { id: 'nico',  name: 'NICO',  src: 'links/nico.png',       color: '#e8f000' },
+        { id: 'juan',  name: 'JUAN',  src: 'links/juan.png',       color: '#ff2a55' }
     ];
     CHARACTERS.forEach(c => {
         if (c.id === 'diego') { c.img = spriteDiego; return; }
@@ -510,6 +510,7 @@
         extraLifePU.consumed = false; doublePU.consumed = false; bossLasers = [];
         [extraLifePU, doublePU].forEach(p => { p.falling = p.onGround = false; });
         timers = []; invulnFrames = 0; invulnerable = false; blink = false; fireCooldown = 0;
+        currentWeapon = 'simple'; pickupMsg = null; weaponCrate.falling = weaponCrate.onGround = false;
         player.x = 342; player.y = 1085; player.vx = 0; player.facing = 'right';
         scoreElement.innerText = score; livesElement.innerText = lives;
         initLevel(startLvl);
@@ -517,6 +518,7 @@
 
     function initLevel(lvl) {
         balls = []; bullets = []; particles = []; bossLasers = [];
+        scheduleCrate(lvl, CRATE_FIRST_FRAMES);
         levelElement.innerText = lvl;
         missionElement.innerText = lvl <= 5 ? '1' : '2';
 
@@ -596,18 +598,108 @@
     }
 
     // --- ARMAS ---
+    // Todos empiezan con el rayo simple. Durante la partida caen cajas con las otras armas;
+    // al cogerla se cambia de arma, y al recibir un golpe se vuelve al rayo simple.
     // simple: un rayo (doble con el power-up LASER BEAM).
     // double: dos rayos paralelos (tres con el power-up).
     // sticky: un rayo que se queda fijo arriba hasta que lo toca una bola (dos a la vez con el power-up).
     // burst:  abanico de rayos cortos y rápidos, disparo continuo (cinco por ráfaga con el power-up).
     let fireCooldown = 0;
+    let currentWeapon = 'simple';
+    const WEAPONS = {
+        simple: { name: 'RAYO SIMPLE' },
+        double: { name: 'RAYO DOBLE' },
+        sticky: { name: 'RAYO FIJO' },
+        burst:  { name: 'RÁFAGA CORTA' }
+    };
+
+    // Caja de arma: la primera cae a los 6 s de empezar cada nivel y luego una cada 15 s
+    // (si todavía hay una en pantalla, se espera a que desaparezca).
+    const CRATE_FIRST_FRAMES = 360, CRATE_EVERY_FRAMES = 900, CRATE_GROUND_FRAMES = 300;
+    const weaponCrate = { x: 0, y: -60, width: 56, height: 56, falling: false, onGround: false, groundFrames: 0, weapon: 'double' };
+    let pickupMsg = null;
+    function scheduleCrate(lvl, frames) {
+        after(frames, () => {
+            if (weaponCrate.falling || weaponCrate.onGround) { scheduleCrate(lvl, 120); return; }
+            dropCrate();
+            scheduleCrate(lvl, CRATE_EVERY_FRAMES);
+        }, lvl);
+    }
+    function dropCrate() {
+        const options = ['double', 'sticky', 'burst'].filter(w => w !== currentWeapon);
+        weaponCrate.weapon = options[Math.floor(Math.random() * options.length)];
+        weaponCrate.x = Math.random() * (canvas.width - 140) + 40;
+        weaponCrate.y = -weaponCrate.height;
+        weaponCrate.falling = true; weaponCrate.onGround = false;
+    }
+    function setWeapon(w) {
+        currentWeapon = w;
+        bullets = []; fireCooldown = 0;
+    }
+    function updateCrate() {
+        const c = weaponCrate;
+        if (c.falling) {
+            c.y += 3.0;
+            if (c.y >= canvas.height - c.height) { c.y = canvas.height - c.height; c.falling = false; c.onGround = true; c.groundFrames = CRATE_GROUND_FRAMES; }
+        } else if (c.onGround && --c.groundFrames <= 0) c.onGround = false;
+        if ((c.falling || c.onGround) && Math.abs((player.x + player.width/2) - (c.x + c.width/2)) < 68 && Math.abs((player.y + player.height/2) - (c.y + c.height/2)) < 75) {
+            c.falling = c.onGround = false;
+            setWeapon(c.weapon);
+            score += 200; scoreElement.innerText = score;
+            pickupMsg = { text: WEAPONS[c.weapon].name + '!', frames: 75 };
+        }
+        if (pickupMsg && --pickupMsg.frames <= 0) pickupMsg = null;
+    }
+    function drawWeaponIcon(w, cx, cy, color) {
+        ctx.save();
+        ctx.strokeStyle = color; ctx.fillStyle = color; ctx.lineWidth = 5; ctx.lineCap = 'round';
+        ctx.shadowBlur = 10; ctx.shadowColor = color;
+        const line = (x1, y1, x2, y2) => { ctx.beginPath(); ctx.moveTo(cx + x1, cy + y1); ctx.lineTo(cx + x2, cy + y2); ctx.stroke(); };
+        if (w === 'double') { line(-7, -14, -7, 14); line(7, -14, 7, 14); }
+        else if (w === 'sticky') { line(0, -10, 0, 15); ctx.fillRect(cx - 11, cy - 16, 22, 6); }
+        else if (w === 'burst') { line(-11, -6, -8, 8); line(0, -12, 0, 2); line(11, -6, 8, 8); line(0, 8, 0, 15); }
+        else line(0, -14, 0, 14);
+        ctx.restore();
+    }
+    function drawCrate() {
+        const c = weaponCrate;
+        if (!(c.falling || c.onGround)) return;
+        // parpadea durante el último segundo y medio en el suelo
+        if (c.onGround && c.groundFrames < 90 && Math.floor(c.groundFrames / 6) % 2 === 0) return;
+        const color = selectedCharacter.color;
+        ctx.save();
+        ctx.fillStyle = '#5a3a1a'; ctx.shadowBlur = 18; ctx.shadowColor = color;
+        ctx.fillRect(c.x, c.y, c.width, c.height);
+        ctx.shadowBlur = 0;
+        ctx.strokeStyle = '#2b1a0a'; ctx.lineWidth = 3;
+        ctx.strokeRect(c.x + 4, c.y + 4, c.width - 8, c.height - 8);
+        ctx.strokeStyle = color; ctx.lineWidth = 3;
+        ctx.strokeRect(c.x, c.y, c.width, c.height);
+        ctx.restore();
+        drawWeaponIcon(c.weapon, c.x + c.width / 2, c.y + c.height / 2, '#fff');
+    }
+    function drawWeaponHud() {
+        ctx.save();
+        ctx.textAlign = 'left'; ctx.font = "bold 24px 'Courier New'";
+        ctx.fillStyle = selectedCharacter.color; ctx.globalAlpha = 0.85;
+        drawWeaponIcon(currentWeapon, 30, 32, selectedCharacter.color);
+        ctx.fillText(WEAPONS[currentWeapon].name + (doubleShotActive ? ' +' : ''), 52, 41);
+        if (pickupMsg) {
+            ctx.globalAlpha = Math.min(1, pickupMsg.frames / 20);
+            ctx.textAlign = 'center'; ctx.font = "bold 40px 'Courier New'";
+            ctx.shadowBlur = 16; ctx.shadowColor = selectedCharacter.color; ctx.fillStyle = '#fff';
+            ctx.fillText(pickupMsg.text, canvas.width / 2, player.y - 40 - (75 - pickupMsg.frames) * 0.6);
+        }
+        ctx.restore();
+    }
+
     function makeRay(type, x, dx) {
         const y = player.y + 15;
         return { type: type, x: x, y: y, originY: y, dx: dx, speed: 22 };
     }
     function fireWeapon() {
         const bX = player.x + player.width / 2;
-        const w = selectedCharacter.weapon;
+        const w = currentWeapon;
         const shots = [];
         if (w === 'simple') {
             if (bullets.length > 0) return;
@@ -766,6 +858,7 @@
         player.vx *= player.friction; player.x += player.vx;
         player.x = Math.max(0, Math.min(canvas.width - player.width, player.x));
 
+        updateCrate();
         [extraLifePU, doublePU].forEach(p => {
             if (p.falling) { p.y += 3.0; if (p.y >= canvas.height - p.height) { p.y = canvas.height - p.height; p.falling = false; p.onGround = true; p.groundFrames = 300; } }
             else if (p.onGround && --p.groundFrames <= 0) p.onGround = false;
@@ -885,6 +978,7 @@
     function hitPlayer() {
         if (invulnerable || isGameOver) return;
         lives--; doubleShotActive = false;
+        if (currentWeapon !== 'simple') setWeapon('simple');
         if (lives <= 0) {
             lives = 0;
             isGameOver = true;
@@ -904,6 +998,7 @@
         balls = []; bullets = []; particles = []; bossLasers = []; timers = [];
         bossPlatform.exists = false; boss.vulnerable = false;
         [extraLifePU, doublePU].forEach(p => { p.falling = p.onGround = false; });
+        weaponCrate.falling = weaponCrate.onGround = false; pickupMsg = null; currentWeapon = 'simple';
         currentLevel = 1;
         canvas.classList.remove('mission2-bg');
         Object.keys(keys).forEach(k => { keys[k] = false; });
@@ -950,10 +1045,8 @@
         ctx.textAlign = 'center';
         ctx.font = "bold 52px 'Courier New'"; ctx.fillStyle = c.color;
         ctx.shadowBlur = 12; ctx.shadowColor = c.color;
-        ctx.fillText(c.name, r.x + r.w / 2, r.y + r.h - 50);
+        ctx.fillText(c.name, r.x + r.w / 2, r.y + r.h - 35);
         ctx.shadowBlur = 0;
-        ctx.font = "bold 20px 'Courier New'"; ctx.fillStyle = '#ddd';
-        ctx.fillText(c.weaponName, r.x + r.w / 2, r.y + r.h - 20);
         ctx.restore();
         // el personaje elegido se dibuja aparte durante la animación
         if (!(gameState === 'intro' && introAnim && introAnim.charIndex === i)) drawCharacterInRect(c, sr, fade);
@@ -1124,6 +1217,8 @@
             }
             bullets.forEach(drawBullet);
             if (extraLifePU.falling || extraLifePU.onGround) { ctx.save(); ctx.globalAlpha = extraLifePU.onGround?Math.sin(time*5)*0.5+0.5:1; ctx.drawImage(spriteVidaExtra, extraLifePU.x, extraLifePU.y, extraLifePU.width, extraLifePU.height); ctx.restore(); }
+            drawCrate();
+            drawWeaponHud();
             if (doublePU.falling || doublePU.onGround) { ctx.save(); ctx.globalAlpha = doublePU.onGround?Math.sin(time*5)*0.5+0.5:1; ctx.drawImage(spriteDouble, doublePU.x, doublePU.y, doublePU.width, doublePU.height); ctx.restore(); }
         }
 
