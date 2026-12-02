@@ -514,6 +514,7 @@
         [extraLifePU, doublePU].forEach(p => { p.falling = p.onGround = false; });
         timers = []; invulnFrames = 0; invulnerable = false; blink = false; fireCooldown = 0;
         currentWeapon = 'simple'; pickupMsg = null; weaponCrate.falling = weaponCrate.onGround = false;
+        hasShield = false; shieldBreakFrames = 0; dying = null; levelRestartFrames = 0; shieldPU.falling = shieldPU.onGround = false;
         player.x = 342; player.y = 1085; player.vx = 0; player.facing = 'right';
         scoreElement.innerText = score; livesElement.innerText = lives;
         initLevel(startLvl);
@@ -522,6 +523,7 @@
     function initLevel(lvl) {
         balls = []; bullets = []; particles = []; bossLasers = [];
         scheduleCrate(lvl, CRATE_FIRST_FRAMES);
+        after(SHIELD_DROP_FRAMES, dropShield, lvl);
         levelElement.innerText = lvl;
         missionElement.innerText = lvl <= 5 ? '1' : '2';
 
@@ -687,6 +689,18 @@
         ctx.fillStyle = selectedCharacter.color; ctx.globalAlpha = 0.85;
         drawWeaponIcon(currentWeapon, 30, 32, selectedCharacter.color);
         ctx.fillText(WEAPONS[currentWeapon].name + (doubleShotActive ? ' +' : ''), 52, 41);
+        if (hasShield) {
+            drawShieldGlyph(30, 74, 11, '#4dd2ff');
+            ctx.fillStyle = '#4dd2ff'; ctx.fillText('ESCUDO', 52, 82);
+        }
+        if (levelRestartFrames > 0 && !pickupMsg) {
+            ctx.save();
+            ctx.globalAlpha = Math.min(1, levelRestartFrames / 20);
+            ctx.textAlign = 'center'; ctx.font = "bold 46px 'Courier New'";
+            ctx.shadowBlur = 16; ctx.shadowColor = '#ff0055'; ctx.fillStyle = '#fff';
+            ctx.fillText('LEVEL ' + currentLevel + ' - TRY AGAIN', canvas.width / 2, canvas.height / 2);
+            ctx.restore();
+        }
         if (pickupMsg) {
             ctx.globalAlpha = Math.min(1, pickupMsg.frames / 20);
             ctx.textAlign = 'center'; ctx.font = "bold 40px 'Courier New'";
@@ -796,6 +810,7 @@
         if (gameState !== 'playing' || isPaused) return;
         tickTimers();
         if (gameState !== 'playing' || isGameOver || victory || missionTransition) return;
+        if (dying) { updateDying(); return; }
         if (invulnFrames > 0) {
             invulnFrames--;
             invulnerable = invulnFrames > 0;
@@ -862,6 +877,7 @@
         player.x = Math.max(0, Math.min(canvas.width - player.width, player.x));
 
         updateCrate();
+        updateShield();
         [extraLifePU, doublePU].forEach(p => {
             if (p.falling) { p.y += 3.0; if (p.y >= canvas.height - p.height) { p.y = canvas.height - p.height; p.falling = false; p.onGround = true; p.groundFrames = 300; } }
             else if (p.onGround && --p.groundFrames <= 0) p.onGround = false;
@@ -979,18 +995,139 @@
     // Único punto donde el jugador pierde vida: evita restar varias vidas en el mismo instante
     // y que el contador baje de cero.
     function hitPlayer() {
-        if (invulnerable || isGameOver) return;
+        if (invulnerable || isGameOver || dying) return;
+        if (hasShield) {
+            // El escudo aguanta este golpe y se rompe; breve invulnerabilidad para no recibir otro al instante
+            hasShield = false;
+            shieldBreakFrames = 30;
+            invulnFrames = 90; invulnerable = true;
+            sonidoExplosion.cloneNode().play().catch(()=>{});
+            return;
+        }
         lives--; doubleShotActive = false;
         if (currentWeapon !== 'simple') setWeapon('simple');
-        if (lives <= 0) {
-            lives = 0;
-            isGameOver = true;
-            bullets = []; bossLasers = [];
-            after(240, returnToMenu);
-        } else {
-            invulnFrames = 180; invulnerable = true;
+        livesElement.innerText = Math.max(0, lives);
+        bullets = []; bossLasers = [];
+        invulnFrames = 0; invulnerable = false; blink = false;
+        pickupMsg = null; shieldBreakFrames = 0;
+        sonidoExplosion.cloneNode().play().catch(()=>{});
+        // Animación de muerte: se congela la escena, el personaje da un salto y cae fuera de la pantalla
+        dying = { frames: 0, x: player.x, y: player.y, vx: player.facing === 'left' ? 3 : -3, vy: -15, rot: 0, facing: player.facing };
+    }
+
+    const DEATH_PAUSE_FRAMES = 25;
+    function updateDying() {
+        const d = dying;
+        d.frames++;
+        if (d.frames > DEATH_PAUSE_FRAMES) {
+            d.vy += 0.75; d.x += d.vx; d.y += d.vy;
+            d.rot += d.vx > 0 ? 0.12 : -0.12;
         }
-        livesElement.innerText = lives;
+        if (d.y > canvas.height + 60 || d.frames > 160) finishDeath();
+    }
+
+    // Tras la animación: Game Over si no quedan vidas; si quedan, el nivel empieza de nuevo
+    function finishDeath() {
+        dying = null;
+        timers = [];
+        pickupMsg = null; shieldBreakFrames = 0;
+        if (lives <= 0) {
+            lives = 0; livesElement.innerText = 0;
+            isGameOver = true;
+            after(240, returnToMenu);
+            return;
+        }
+        player.x = 342; player.y = 1085; player.vx = 0;
+        [extraLifePU, doublePU].forEach(p => { p.falling = p.onGround = false; });
+        weaponCrate.falling = weaponCrate.onGround = false;
+        shieldPU.falling = shieldPU.onGround = false;
+        initLevel(currentLevel);
+        levelRestartFrames = 90;
+        invulnFrames = 120; invulnerable = true;
+    }
+
+    // --- ESCUDO ---
+    // Cae una vez por nivel a los 12 s (si no llevas ya uno). Te protege de un golpe y luego desaparece.
+    const SHIELD_DROP_FRAMES = 720;
+    let hasShield = false, shieldBreakFrames = 0, dying = null, levelRestartFrames = 0;
+    const shieldPU = { x: 0, y: -60, width: 54, height: 54, falling: false, onGround: false, groundFrames: 0 };
+    function dropShield() {
+        if (hasShield) return;
+        shieldPU.x = Math.random() * (canvas.width - 140) + 40;
+        shieldPU.y = -shieldPU.height;
+        shieldPU.falling = true; shieldPU.onGround = false;
+    }
+    function updateShield() {
+        const c = shieldPU;
+        if (c.falling) {
+            c.y += 3.0;
+            if (c.y >= canvas.height - c.height) { c.y = canvas.height - c.height; c.falling = false; c.onGround = true; c.groundFrames = 300; }
+        } else if (c.onGround && --c.groundFrames <= 0) c.onGround = false;
+        if ((c.falling || c.onGround) && Math.abs((player.x + player.width/2) - (c.x + c.width/2)) < 68 && Math.abs((player.y + player.height/2) - (c.y + c.height/2)) < 75) {
+            c.falling = c.onGround = false;
+            hasShield = true;
+            score += 200; scoreElement.innerText = score;
+            pickupMsg = { text: 'ESCUDO!', frames: 75 };
+        }
+        if (shieldBreakFrames > 0) shieldBreakFrames--;
+        if (levelRestartFrames > 0) levelRestartFrames--;
+    }
+    function drawShieldGlyph(cx, cy, size, color) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(cx, cy - size);
+        ctx.lineTo(cx + size * 0.85, cy - size * 0.65);
+        ctx.quadraticCurveTo(cx + size * 0.8, cy + size * 0.55, cx, cy + size);
+        ctx.quadraticCurveTo(cx - size * 0.8, cy + size * 0.55, cx - size * 0.85, cy - size * 0.65);
+        ctx.closePath();
+        ctx.fillStyle = color; ctx.shadowBlur = 12; ctx.shadowColor = color; ctx.fill();
+        ctx.shadowBlur = 0; ctx.strokeStyle = '#fff'; ctx.lineWidth = 3; ctx.stroke();
+        ctx.restore();
+    }
+    function drawShieldPickup() {
+        const c = shieldPU;
+        if (!(c.falling || c.onGround)) return;
+        if (c.onGround && c.groundFrames < 90 && Math.floor(c.groundFrames / 6) % 2 === 0) return;
+        const cx = c.x + c.width / 2, cy = c.y + c.height / 2;
+        ctx.save();
+        ctx.fillStyle = 'rgba(77, 210, 255, 0.18)'; ctx.strokeStyle = '#4dd2ff'; ctx.lineWidth = 3;
+        ctx.shadowBlur = 16; ctx.shadowColor = '#4dd2ff';
+        ctx.beginPath(); ctx.arc(cx, cy, c.width / 2, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.restore();
+        drawShieldGlyph(cx, cy, 15, '#4dd2ff');
+    }
+    // Burbuja alrededor del jugador mientras lleva escudo, y destello cuando se rompe
+    function drawPlayerShield() {
+        const cx = player.x + player.width / 2, cy = player.y + player.height / 2 + 5;
+        ctx.save();
+        if (hasShield) {
+            const pulse = 0.55 + 0.25 * Math.sin(time * 6);
+            ctx.globalAlpha = pulse;
+            ctx.strokeStyle = '#4dd2ff'; ctx.lineWidth = 4; ctx.shadowBlur = 20; ctx.shadowColor = '#4dd2ff';
+            ctx.fillStyle = 'rgba(77, 210, 255, 0.12)';
+            ctx.beginPath(); ctx.ellipse(cx, cy, 72, 78, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        }
+        if (shieldBreakFrames > 0) {
+            const t = 1 - shieldBreakFrames / 30;
+            ctx.globalAlpha = 1 - t;
+            ctx.strokeStyle = '#fff'; ctx.lineWidth = 6; ctx.shadowBlur = 25; ctx.shadowColor = '#4dd2ff';
+            ctx.beginPath(); ctx.ellipse(cx, cy, 72 + t * 60, 78 + t * 60, 0, 0, Math.PI * 2); ctx.stroke();
+        }
+        ctx.restore();
+    }
+    function drawDyingPlayer() {
+        const d = dying;
+        const sprite = getCharacterSprite(selectedCharacter);
+        if (!sprite) return;
+        ctx.save();
+        ctx.translate(d.x + player.width / 2, d.y + player.height / 2);
+        ctx.rotate(d.rot);
+        if (d.facing === 'left') ctx.scale(-1, 1);
+        setSmoothingFor(sprite, player.width);
+        // destello rojo mientras está congelado
+        if (d.frames <= DEATH_PAUSE_FRAMES && Math.floor(d.frames / 4) % 2 === 0) ctx.filter = 'brightness(2) saturate(0)';
+        ctx.drawImage(sprite, -player.width / 2, -player.height / 2, player.width, player.height);
+        ctx.restore();
     }
 
     // Tras Game Over o la victoria final se vuelve al menú (antes se recargaba la página).
@@ -1002,6 +1139,7 @@
         bossPlatform.exists = false; boss.vulnerable = false;
         [extraLifePU, doublePU].forEach(p => { p.falling = p.onGround = false; });
         weaponCrate.falling = weaponCrate.onGround = false; pickupMsg = null; currentWeapon = 'simple';
+        hasShield = false; shieldBreakFrames = 0; dying = null; levelRestartFrames = 0; shieldPU.falling = shieldPU.onGround = false;
         currentLevel = 1;
         canvas.classList.remove('mission2-bg');
         Object.keys(keys).forEach(k => { keys[k] = false; });
@@ -1208,7 +1346,8 @@
             }
 
             particles.forEach(p => { ctx.fillStyle = "#ff0055"; ctx.fillRect(p.x, p.y, 3, 3); });
-            if (!blink) {
+            if (dying) drawDyingPlayer();
+            else if (!blink) {
                 ctx.save(); 
                 const playerSprite = getCharacterSprite(selectedCharacter);
                 if (playerSprite) {
@@ -1221,9 +1360,11 @@
                 }
                 ctx.restore();
             }
+            if (!dying) drawPlayerShield();
             bullets.forEach(drawBullet);
             if (extraLifePU.falling || extraLifePU.onGround) { ctx.save(); ctx.globalAlpha = extraLifePU.onGround?Math.sin(time*5)*0.5+0.5:1; ctx.drawImage(spriteVidaExtra, extraLifePU.x, extraLifePU.y, extraLifePU.width, extraLifePU.height); ctx.restore(); }
             drawCrate();
+            drawShieldPickup();
             drawWeaponHud();
             if (doublePU.falling || doublePU.onGround) { ctx.save(); ctx.globalAlpha = doublePU.onGround?Math.sin(time*5)*0.5+0.5:1; ctx.drawImage(spriteDouble, doublePU.x, doublePU.y, doublePU.width, doublePU.height); ctx.restore(); }
         }
