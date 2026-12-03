@@ -1,0 +1,41 @@
+PANGTAVIAMOBILE - CÓMO SUBIRLO A TU SERVIDOR
+============================================
+
+Es una web estática: no necesita PHP, base de datos ni Node. Vale cualquier
+hosting que sirva archivos (Apache, Nginx, hosting compartido por FTP,
+Netlify, GitHub Pages, etc.).
+
+1. Sube TODO el contenido de esta carpeta (no la carpeta en sí, salvo que
+   quieras que el juego esté en una subcarpeta) manteniendo la estructura:
+
+     index.html
+     manifest.json
+     icons/      (iconos para el móvil)
+     links/      (personajes, villano, power-ups y fondo)
+     efectos/    (sonidos)
+
+   Ejemplos:
+     - En la raíz del dominio      -> https://tudominio.com/
+     - En una subcarpeta "pangtavia" -> https://tudominio.com/pangtavia/
+   Todas las rutas son relativas, así que funciona en ambos casos.
+
+2. Ábrelo desde el móvil con https:// (recomendado: con http:// algunos
+   navegadores no dejan instalarlo en la pantalla de inicio).
+
+3. Para tenerlo como una app:
+     - iPhone (Safari): botón Compartir -> "Añadir a pantalla de inicio".
+     - Android (Chrome): menú ⋮ -> "Instalar aplicación" / "Añadir a pantalla de inicio".
+   Se abre a pantalla completa y con el icono de la portada.
+
+ACTUALIZAR EL JUEGO
+-------------------
+Sube de nuevo los archivos que cambien (normalmente solo index.html). Si el
+móvil sigue mostrando la versión anterior, recarga la página; en la app
+instalada, ciérrala del todo y vuelve a abrirla.
+
+NOTAS
+-----
+- El progreso (Misión 2 desbloqueada y último personaje elegido) se guarda
+  en el navegador de cada jugador, no en el servidor.
+- Si el servidor no sirve los .json con el tipo correcto, añade el tipo
+  "application/manifest+json" para manifest.json (casi nunca hace falta).
