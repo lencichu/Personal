@@ -901,6 +901,7 @@
 
         for (let i = bullets.length - 1; i >= 0; i--) {
             let bul = bullets[i];
+            if (!bul) continue; // la lista se vacía al derrotar al jefe en mitad del recorrido
             if (bul.fixed) {
                 // Rayo fijo de Juan: sigue ahí hasta que lo toca una bola. Si no queda ninguna bola
                 // (fase final del jefe) desaparece enseguida para no dejar al jugador sin disparo.
@@ -919,7 +920,7 @@
                 });
             }
             if (isBossLevel() && bul.x > boss.x && bul.x < boss.x + boss.width && bul.y < boss.y + boss.height + boss.floatY && bul.y > boss.y + boss.floatY) {
-                if (boss.vulnerable) { 
+                if (boss.vulnerable && boss.health > 0) { 
                     boss.health--; boss.bossHitBlink = 15; 
                     sonidoExplosion.cloneNode().play().catch(()=>{}); 
                     if (boss.health <= 0) {
@@ -1414,12 +1415,13 @@
     const STEP_MS = 1000 / 60;
     let lastFrameTime = null, stepAccumulator = 0;
     function frame(now) {
+        // Se pide el siguiente fotograma primero: si algo fallara, el juego no se queda congelado
+        requestAnimationFrame(frame);
         if (lastFrameTime === null) lastFrameTime = now;
         stepAccumulator += Math.min(now - lastFrameTime, 250); // tope tras volver de segundo plano
         lastFrameTime = now;
         while (stepAccumulator >= STEP_MS) { update(); stepAccumulator -= STEP_MS; }
         draw();
-        requestAnimationFrame(frame);
     }
     requestAnimationFrame(frame);
 </script>
