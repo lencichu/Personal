@@ -84,23 +84,31 @@
             background: radial-gradient(circle at top, #3a001e 0%, #0a0014 65%, #000 100%);
             box-shadow: 0 0 30px rgba(255, 0, 85, 0.45);
         }
+        canvas.mission3-bg {
+            background: radial-gradient(circle at top, #003a24 0%, #001410 65%, #000 100%);
+            box-shadow: 0 0 30px rgba(0, 255, 136, 0.4);
+        }
+        canvas.mission4-bg {
+            background: radial-gradient(circle at top, #3a2000 0%, #140a00 65%, #000 100%);
+            box-shadow: 0 0 30px rgba(255, 170, 0, 0.45);
+        }
         .vidas { color: #ff0055; text-shadow: 0 0 10px #ff0055; }
         
         .menu-buttons {
             position: absolute;
-            top: 60%;
+            top: 45%;
             display: flex;
             flex-direction: column;
             align-items: center;
-            gap: 14px;
+            gap: 10px;
             width: 82%;
             z-index: 50;
             pointer-events: auto;
         }
         .start-btn { 
             width: 100%;
-            padding: 14px 18px; 
-            font-size: clamp(15px, 4.2vw, 20px); 
+            padding: 12px 18px; 
+            font-size: clamp(14px, 4vw, 20px); 
             font-family: 'Courier New', monospace; 
             background: #00d2ff; 
             border: 2px solid #fff; 
@@ -115,6 +123,16 @@
             background: #ff0055;
             color: #fff;
             box-shadow: 0 0 18px #ff0055;
+        }
+        .start-btn.m3-btn {
+            background: #00ff88;
+            color: #000;
+            box-shadow: 0 0 18px #00ff88;
+        }
+        .start-btn.m4-btn {
+            background: #ffaa00;
+            color: #000;
+            box-shadow: 0 0 18px #ffaa00;
         }
         .start-btn.locked {
             background: #222;
@@ -139,7 +157,23 @@
         }
         .dpad {
             display: flex;
-            gap: 14px;
+            align-items: center;
+            gap: 10px;
+        }
+        /* Botones de escalera (subir / bajar): solo se ven en niveles con escaleras */
+        .dpad-vert {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+            visibility: hidden;
+        }
+        .t-btn.t-btn-small {
+            width: clamp(48px, 13vw, 60px);
+            height: clamp(36px, 9.5vw, 44px);
+            border-radius: 12px;
+            font-size: 18px;
+            background: rgba(0, 255, 136, 0.18);
+            border-color: rgba(0, 255, 136, 0.75);
         }
         .action-btns {
             display: flex;
@@ -198,6 +232,8 @@
             <div class="menu-buttons" id="menu-btns">
                 <button class="start-btn" id="btn-m1">MISSION 1 (LVL 1-5)</button>
                 <button class="start-btn m2-btn locked" id="btn-m2">🔒 MISSION 2 (LOCKED)</button>
+                <button class="start-btn m3-btn locked" id="btn-m3">🔒 MISSION 3 (LOCKED)</button>
+                <button class="start-btn m4-btn locked" id="btn-m4">🔒 MISSION 4 (LOCKED)</button>
             </div>
             <canvas id="gameCanvas" width="800" height="1200"></canvas>
         </div>
@@ -206,6 +242,10 @@
         <div class="touch-controls" id="touch-ui" style="visibility: hidden;">
             <div class="dpad">
                 <div class="t-btn" id="btn-left">◀</div>
+                <div class="dpad-vert" id="dpad-vert">
+                    <div class="t-btn t-btn-small" id="btn-up">▲</div>
+                    <div class="t-btn t-btn-small" id="btn-down">▼</div>
+                </div>
                 <div class="t-btn" id="btn-right">▶</div>
             </div>
             <div class="action-btns">
@@ -387,31 +427,44 @@
     });
 
     // --- ESTADO GLOBAL Y DESBLOQUEO DE MISIÓN 2 ---
-    let mission2Unlocked = store.get('pangtavia_m2_unlocked') === 'true';
-    let lockWarningTimer = 0;
-
-    function updateMission2Button() {
-        if (mission2Unlocked) {
-            btnM2.classList.remove('locked');
-            btnM2.innerText = 'MISSION 2 (LVL 6-10)';
-        } else {
-            btnM2.classList.add('locked');
-            btnM2.innerText = '🔒 MISSION 2 (LOCKED)';
-        }
+    // Misiones: 1 (niveles 1-5) siempre abierta; 2, 3 y 4 se desbloquean al vencer al jefe anterior.
+    const MISSION_BUTTONS = { 2: btnM2, 3: document.getElementById('btn-m3'), 4: document.getElementById('btn-m4') };
+    const missionUnlocked = {
+        2: store.get('pangtavia_m2_unlocked') === 'true',
+        3: store.get('pangtavia_m3_unlocked') === 'true',
+        4: store.get('pangtavia_m4_unlocked') === 'true'
+    };
+    let lockWarningTimer = 0, lockWarningMission = 2;
+    function missionOf(lvl) { return Math.ceil(lvl / 5); }
+    function updateMissionButtons() {
+        [2, 3, 4].forEach(m => {
+            const b = MISSION_BUTTONS[m];
+            const first = (m - 1) * 5 + 1;
+            if (missionUnlocked[m]) { b.classList.remove('locked'); b.innerText = 'MISSION ' + m + ' (LVL ' + first + '-' + (first + 4) + ')'; }
+            else { b.classList.add('locked'); b.innerText = '🔒 MISSION ' + m + ' (LOCKED)'; }
+        });
     }
-    updateMission2Button();
+    function unlockMission(m) {
+        if (m > 4 || missionUnlocked[m]) return;
+        missionUnlocked[m] = true;
+        store.set('pangtavia_m' + m + '_unlocked', 'true');
+        updateMissionButtons();
+    }
+    updateMissionButtons();
 
     let score = 0, lives = 3, currentLevel = 1, time = 0;
     let gameState = 'menu', isGameOver = false, isPaused = false, victory = false;
-    let missionTransition = false;
+    let missionTransition = false, clearedMission = 1;
     let invulnerable = false, blink = false, doubleShotActive = false;
 
     const player = { 
         x: 342, y: 1085, 
         width: 115, height: 115, 
         hitboxW: 76, hitboxH: 95, 
-        vx: 0, accel: 1.4, friction: 0.84, maxSpeed: 10, facing: 'right' 
+        vx: 0, accel: 1.4, friction: 0.84, maxSpeed: 10, facing: 'right',
+        vy: 0, climbing: false, ladder: null
     };
+    const FLOOR_Y = 1085; // y del jugador cuando está en el suelo
     let bullets = [], balls = [], particles = [], bossLasers = [];
 
     const boss = { x: 345, y: 30, width: 110, height: 110, vx: 1.8, health: 20, maxHealth: 20, vulnerable: false, spawnTimer: 0, bossHitBlink: 0, floatY: 0, laserTimer: 0 };
@@ -486,6 +539,8 @@
     bindTouchButton('btn-left', 'ArrowLeft');
     bindTouchButton('btn-right', 'ArrowRight');
     bindTouchButton('btn-fire', 'Space');
+    bindTouchButton('btn-up', 'ArrowUp');
+    bindTouchButton('btn-down', 'ArrowDown');
 
     btnPause.addEventListener('touchstart', (e) => {
         e.preventDefault();
@@ -495,19 +550,19 @@
         if (gameState === 'playing' && !isGameOver && !victory && !missionTransition) isPaused = !isPaused;
     });
 
-    function handleMission2Click() {
-        if (mission2Unlocked) {
-            openCharacterSelect(6);
-        } else {
-            lockWarningTimer = 120;
-        }
+    function handleMissionClick(m) {
+        if (missionUnlocked[m]) openCharacterSelect((m - 1) * 5 + 1);
+        else { lockWarningMission = m; lockWarningTimer = 120; }
     }
 
     btnM1.addEventListener('click', () => openCharacterSelect(1));
     btnM1.addEventListener('touchstart', (e) => { e.preventDefault(); openCharacterSelect(1); }, { passive: false });
 
-    btnM2.addEventListener('click', handleMission2Click);
-    btnM2.addEventListener('touchstart', (e) => { e.preventDefault(); handleMission2Click(); }, { passive: false });
+    [2, 3, 4].forEach(m => {
+        const b = MISSION_BUTTONS[m];
+        b.addEventListener('click', () => handleMissionClick(m));
+        b.addEventListener('touchstart', (e) => { e.preventDefault(); handleMissionClick(m); }, { passive: false });
+    });
 
     function startGame(startLvl = 1) {
         if (gameState === 'playing') return;
@@ -534,10 +589,12 @@
         scheduleCrate(lvl, CRATE_FIRST_FRAMES);
         after(SHIELD_DROP_FRAMES, dropShield, lvl);
         levelElement.innerText = lvl;
-        missionElement.innerText = lvl <= 5 ? '1' : '2';
+        missionElement.innerText = missionOf(lvl);
+        setMissionBackground(missionOf(lvl));
 
-        if (lvl >= 6) canvas.classList.add('mission2-bg');
-        else canvas.classList.remove('mission2-bg');
+        // Cada nivel empieza con el jugador en el suelo y sin estructuras de niveles anteriores
+        levelPlatforms = []; ladders = [];
+        player.y = FLOOR_Y; player.vy = 0; player.climbing = false; player.ladder = null;
 
         platforms[0].x = 130; platforms[1].x = 505;
         if (lvl === 6 || lvl === 7) {
@@ -591,24 +648,111 @@
         if (lvl === 10) {
             bossPlatform.exists = true; boss.maxHealth = 30; boss.health = 30; boss.vulnerable = false; boss.vx = 2.2; boss.floatY = 0; boss.spawnTimer = 0; spawnBossHex(); boss.laserTimer = 0;
         }
+
+        // --- MISIONES 3 y 4 (Niveles 11 a 20): estructuras aleatorias con escaleras ---
+        const cfg = EXTRA_LEVELS[lvl];
+        if (cfg) {
+            generateStructure(cfg.plats, cfg.tiers);
+            if (cfg.boss) {
+                const bp = BOSS_PARAMS[lvl];
+                bossPlatform.exists = true; boss.maxHealth = bp.hp; boss.health = bp.hp; boss.vulnerable = false; boss.vx = bp.vx;
+                boss.floatY = 0; boss.spawnTimer = 0; boss.laserTimer = 0; spawnBossHex();
+            } else {
+                for (let i = 0; i < cfg.balls; i++) {
+                    balls.push({ x: Math.random()*600+100, y: 150, dx: (Math.random()>0.5?1:-1)*cfg.speed, dy: 2, radius: 46, level: 3, angle: 0 });
+                }
+            }
+            if (cfg.extraLife) {
+                extraLifePU.consumed = false;
+                after(150, () => dropPowerUp(extraLifePU, 60, 650), lvl);
+            }
+        }
+        document.getElementById('dpad-vert').style.visibility = ladders.length ? 'visible' : 'hidden';
+    }
+
+    // Configuración de los niveles 11-20. plats = número de plataformas, tiers = alturas usadas (1-3),
+    // heavy = gravedad fuerte (botes más rápidos).
+    const EXTRA_LEVELS = {
+        11: { balls: 3, speed: 2.3, plats: 3, tiers: 1 },
+        12: { balls: 3, speed: 2.4, plats: 4, tiers: 2 },
+        13: { balls: 4, speed: 2.4, plats: 4, tiers: 2, extraLife: true },
+        14: { balls: 4, speed: 2.6, plats: 5, tiers: 2, heavy: true },
+        15: { boss: true, plats: 2, tiers: 1 },
+        16: { balls: 4, speed: 2.6, plats: 4, tiers: 3 },
+        17: { balls: 5, speed: 2.6, plats: 5, tiers: 3 },
+        18: { balls: 4, speed: 3.0, plats: 5, tiers: 3, heavy: true, extraLife: true },
+        19: { balls: 6, speed: 2.8, plats: 6, tiers: 3 },
+        20: { boss: true, plats: 3, tiers: 2 }
+    };
+    // Jefes: vida, velocidad, cada cuántos fotogramas suelta un hexágono, máximo de hexágonos,
+    // cada cuántos fotogramas dispara y posición de sus láseres respecto a su centro.
+    const BOSS_PARAMS = {
+        5:  { hp: 20, vx: 1.8, spawn: 350, max: 5, laser: 180, beams: [0] },
+        10: { hp: 30, vx: 2.2, spawn: 300, max: 6, laser: 160, beams: [-105, 105] },
+        15: { hp: 35, vx: 2.4, spawn: 280, max: 6, laser: 150, beams: [-105, 105] },
+        20: { hp: 45, vx: 2.6, spawn: 250, max: 7, laser: 135, beams: [-150, 0, 150] }
+    };
+
+    function setMissionBackground(m) {
+        canvas.classList.remove('mission2-bg', 'mission3-bg', 'mission4-bg');
+        if (m >= 2) canvas.classList.add('mission' + m + '-bg');
+    }
+
+    // --- ESTRUCTURAS ALEATORIAS Y ESCALERAS ---
+    let levelPlatforms = [], ladders = [];
+    const TIER_Y = [905, 665, 445];
+    function generateStructure(count, tiers) {
+        levelPlatforms = []; ladders = [];
+        let tries = 0;
+        while (levelPlatforms.length < count && tries++ < 300) {
+            // primero se llenan las alturas bajas para que siempre haya por dónde subir
+            const t = Math.min(tiers - 1, Math.floor(levelPlatforms.length / 2) > 0 ? Math.floor(Math.random() * tiers) : 0);
+            const w = 180 + Math.floor(Math.random() * 100);
+            const x = 30 + Math.floor(Math.random() * (canvas.width - 60 - w));
+            const y = TIER_Y[t] + Math.floor(Math.random() * 40) - 20;
+            const clash = levelPlatforms.some(p => p.tier === t && x < p.x + p.width + 70 && x + w + 70 > p.x);
+            if (clash) continue;
+            const p = { x: x, y: y, width: w, height: 28, tier: t, stars: [] };
+            initStars(p, Math.round(w / 9));
+            levelPlatforms.push(p);
+        }
+        // Una escalera por plataforma: baja hasta la plataforma que tenga justo debajo, o hasta el suelo
+        // La escalera nunca se coloca pegada al borde de otra plataforma de más abajo (se vería atravesándola)
+        levelPlatforms.forEach(p => {
+            const lower = levelPlatforms.filter(q => q.y > p.y);
+            const nearEdge = x => lower.some(q => Math.abs(x - q.x) < 30 || Math.abs(x - (q.x + q.width)) < 30);
+            let lx = p.x + 35 + Math.random() * (p.width - 70);
+            for (let i = 0; i < 25 && nearEdge(lx); i++) lx = p.x + 35 + Math.random() * (p.width - 70);
+            const below = lower
+                .filter(q => lx > q.x && lx < q.x + q.width)
+                .sort((a, b) => a.y - b.y)[0];
+            ladders.push({ x: lx, top: p.y, bottom: below ? below.y : canvas.height });
+        });
+    }
+
+    // Plataformas contra las que chocan rayos (incluye la del jefe) y contra las que rebotan bolas
+    function getSolidPlatforms() {
+        const list = [];
+        if (isBossLevel() && bossPlatform.exists) list.push(bossPlatform);
+        return list.concat(getBallPlatforms());
+    }
+    function getBallPlatforms() {
+        if (currentLevel >= 11) return levelPlatforms;
+        return [2, 3, 6, 7].includes(currentLevel) ? platforms : [];
     }
 
     function spawnBossHex() {
-        let maxBalls = (currentLevel === 10) ? 6 : 5;
+        let maxBalls = BOSS_PARAMS[currentLevel].max;
         if (balls.length >= maxBalls) return;
         balls.push({ x: boss.x + 55, y: boss.y + 115, dx: (Math.random()-0.5)*6.5, dy: 5, radius: 42, level: 2, angle: 0 });
     }
 
     function isBossLevel() {
-        return currentLevel === 5 || currentLevel === 10;
-    }
-
-    function hasPlatforms() {
-        return currentLevel === 2 || currentLevel === 3 || currentLevel === 6 || currentLevel === 7;
+        return currentLevel % 5 === 0;
     }
 
     function isZeroGravityLevel() {
-        return currentLevel === 4 || currentLevel === 5 || currentLevel === 9 || currentLevel === 10;
+        return currentLevel === 4 || currentLevel === 9 || isBossLevel();
     }
 
     // --- ARMAS ---
@@ -617,7 +761,8 @@
     // simple: un rayo (doble con el power-up LASER BEAM).
     // double: dos rayos paralelos (tres con el power-up).
     // sticky: un rayo que se queda fijo arriba hasta que lo toca una bola (dos a la vez con el power-up).
-    // burst:  abanico de rayos cortos y rápidos, disparo continuo (cinco por ráfaga con el power-up).
+    // burst:  abanico de rayos cortos (cinco con el power-up). Solo una ráfaga a la vez: hasta que
+    //         todos sus rayos impactan (bola, plataforma, jefe o techo) no se puede lanzar otra.
     let fireCooldown = 0;
     let currentWeapon = 'simple';
     const WEAPONS = {
@@ -740,13 +885,13 @@
             shots.push(makeRay('sticky', bX, 0));
             fireCooldown = 15;
         } else if (w === 'burst') {
+            if (bullets.length > 0) return;
             const spread = doubleShotActive ? [-3, -1.5, 0, 1.5, 3] : [-1.8, 0, 1.8];
             spread.forEach(dx => {
                 const r = makeRay('bolt', bX + dx * 4, dx);
                 r.speed = 24; r.len = 46; r.originY = null;
                 shots.push(r);
             });
-            fireCooldown = 16;
         }
         bullets.push(...shots);
         const snd = sonidoDisparo.cloneNode();
@@ -841,13 +986,13 @@
                 boss.x += boss.vx;
                 if (boss.x < 70 || boss.x > 730 - boss.width) boss.vx *= -1;
                 boss.spawnTimer++; 
-                let spawnThreshold = (currentLevel === 10) ? 300 : 350;
+                let spawnThreshold = BOSS_PARAMS[currentLevel].spawn;
                 if (boss.spawnTimer > spawnThreshold) { spawnBossHex(); boss.spawnTimer = 0; }
             } else if (bossPlatform.exists) {
                 bossPlatform.exists = false; sonidoExplosion.play().catch(()=>{});
                 for(let x=60; x<740; x+=80) for(let i=0;i<10;i++) particles.push({x:x, y:175, dx:(Math.random()-0.5)*10, dy:(Math.random()-0.5)*10, life:40});
                 boss.vulnerable = true; 
-                boss.vx = (currentLevel === 10) ? 2.2 : 1.8; 
+                boss.vx = BOSS_PARAMS[currentLevel].vx; 
             }
 
             if (boss.vulnerable) {
@@ -857,15 +1002,10 @@
                 else boss.x -= boss.vx;
                 
                 boss.laserTimer++;
-                let laserCooldown = (currentLevel === 10) ? 160 : 180;
+                let laserCooldown = BOSS_PARAMS[currentLevel].laser;
                 if (boss.laserTimer > laserCooldown) { 
                     let center = boss.x + boss.width/2;
-                    if (currentLevel === 10) {
-                        bossLasers.push({ x: center - 105, life: 45, isM2: true });
-                        bossLasers.push({ x: center + 105, life: 45, isM2: true });
-                    } else {
-                        bossLasers.push({ x: center, life: 45, isM2: false });
-                    }
+                    BOSS_PARAMS[currentLevel].beams.forEach(off => bossLasers.push({ x: center + off, life: 45, isM2: currentLevel >= 10 }));
                     boss.laserTimer = 0;
                 }
             }
@@ -880,10 +1020,7 @@
             initLevel(currentLevel); 
         }
 
-        if (keys['ArrowLeft']) { player.vx -= player.accel; player.facing = 'left'; }
-        else if (keys['ArrowRight']) { player.vx += player.accel; player.facing = 'right'; }
-        player.vx *= player.friction; player.x += player.vx;
-        player.x = Math.max(0, Math.min(canvas.width - player.width, player.x));
+        updatePlayerMovement();
 
         updateCrate();
         updateShield();
@@ -910,9 +1047,8 @@
                 continue;
             }
             bul.y -= bul.speed; bul.x += bul.dx;
-            if (hasPlatforms() || (isBossLevel() && bossPlatform.exists)) {
-                let activePs = isBossLevel() ? [bossPlatform] : platforms;
-                activePs.forEach(p => {
+            {
+                getSolidPlatforms().forEach(p => {
                     if (bul.x > p.x && bul.x < p.x + p.width && bul.y < p.y + p.height && bul.y > p.y) {
                         if (bul.type === 'sticky') { bul.y = p.y + p.height; bul.fixed = true; bul.fixedFrames = 0; }
                         else bul.dead = true;
@@ -924,10 +1060,10 @@
                     boss.health--; boss.bossHitBlink = 15; 
                     sonidoExplosion.cloneNode().play().catch(()=>{}); 
                     if (boss.health <= 0) {
-                        if (currentLevel === 5) {
-                            mission2Unlocked = true;
-                            store.set('pangtavia_m2_unlocked', 'true');
-                            updateMission2Button();
+                        if (currentLevel < 20) {
+                            clearedMission = missionOf(currentLevel);
+                            unlockMission(clearedMission + 1);
+                            const nextLevel = currentLevel + 1;
 
                             missionTransition = true;
                             bossLasers = [];
@@ -936,10 +1072,10 @@
                             scoreElement.innerText = score;
                             after(210, () => {
                                 missionTransition = false;
-                                currentLevel = 6;
-                                initLevel(6);
+                                currentLevel = nextLevel;
+                                initLevel(nextLevel);
                             });
-                        } else if (currentLevel === 10) {
+                        } else {
                             victory = true;
                             bossLasers = [];
                             after(300, returnToMenu);
@@ -962,7 +1098,7 @@
                 if (currentLevel === 6 || currentLevel === 7) {
                     b.dy += 0.13; 
                     if (b.y + b.radius > canvas.height) b.dy = -15.5;
-                } else if (currentLevel === 8) {
+                } else if (currentLevel === 8 || (EXTRA_LEVELS[currentLevel] && EXTRA_LEVELS[currentLevel].heavy)) {
                     b.dy += 0.26; 
                     if (b.y + b.radius > canvas.height) b.dy = -17.0;
                 } else {
@@ -973,8 +1109,8 @@
                 if (b.y + b.radius > canvas.height) b.dy *= -1; 
             }
 
-            if (hasPlatforms()) {
-                platforms.forEach(p => { 
+            {
+                getBallPlatforms().forEach(p => { 
                     if (b.x + b.radius > p.x && b.x - b.radius < p.x + p.width && b.y + b.radius > p.y && b.y - b.radius < p.y + p.height) { 
                         b.dy *= -1; 
                         b.y = (b.y < p.y) ? p.y - b.radius : p.y + p.height + b.radius; 
@@ -982,7 +1118,7 @@
                 });
             }
 
-            if (Math.abs(b.x - (player.x + player.width/2)) < b.radius + player.hitboxW/2 && b.y + b.radius > player.y + (player.height - player.hitboxH)) {
+            if (Math.abs(b.x - (player.x + player.width/2)) < b.radius + player.hitboxW/2 && b.y + b.radius > player.y + (player.height - player.hitboxH) && b.y - b.radius < player.y + player.height) {
                 hitPlayer();
                 if (isGameOver) break;
             }
@@ -1004,6 +1140,51 @@
 
     // Único punto donde el jugador pierde vida: evita restar varias vidas en el mismo instante
     // y que el contador baje de cero.
+    // Movimiento: izquierda/derecha, y en niveles con escaleras subir/bajar y caer desde las plataformas
+    function playerFeet() { return player.y + player.height; }
+    function isStanding() {
+        const feet = playerFeet(), cx = player.x + player.width / 2;
+        if (feet >= canvas.height - 0.5) return true;
+        return levelPlatforms.some(p => Math.abs(feet - p.y) < 1 && cx >= p.x && cx <= p.x + p.width);
+    }
+    function updatePlayerMovement() {
+        const cx = player.x + player.width / 2;
+        if (player.climbing) {
+            const l = player.ladder;
+            player.vx = 0;
+            if (keys['ArrowUp']) player.y -= 5;
+            else if (keys['ArrowDown']) player.y += 5;
+            if (playerFeet() <= l.top) { player.y = l.top - player.height; player.climbing = false; }
+            else if (playerFeet() >= l.bottom) { player.y = l.bottom - player.height; player.climbing = false; }
+            return;
+        }
+        if ((keys['ArrowUp'] || keys['ArrowDown']) && isStanding()) {
+            const feet = playerFeet();
+            const l = ladders.find(l => Math.abs(cx - l.x) < 30 && (
+                (keys['ArrowUp'] && feet > l.top + 1 && Math.abs(feet - l.bottom) < 2) ||
+                (keys['ArrowDown'] && Math.abs(feet - l.top) < 2)));
+            if (l) {
+                player.climbing = true; player.ladder = l; player.vx = 0; player.vy = 0;
+                player.x = l.x - player.width / 2;
+                return;
+            }
+        }
+        if (keys['ArrowLeft']) { player.vx -= player.accel; player.facing = 'left'; }
+        else if (keys['ArrowRight']) { player.vx += player.accel; player.facing = 'right'; }
+        player.vx *= player.friction; player.x += player.vx;
+        player.x = Math.max(0, Math.min(canvas.width - player.width, player.x));
+
+        // Gravedad: si no hay suelo ni plataforma bajo los pies, el personaje cae
+        if (isStanding()) { player.vy = 0; return; }
+        const before = playerFeet();
+        player.vy = Math.min(player.vy + 0.9, 18);
+        player.y += player.vy;
+        const after = playerFeet(), ncx = player.x + player.width / 2;
+        const landing = levelPlatforms.filter(p => before <= p.y && after >= p.y && ncx >= p.x && ncx <= p.x + p.width).sort((a, b) => a.y - b.y)[0];
+        if (landing) { player.y = landing.y - player.height; player.vy = 0; }
+        else if (playerFeet() >= canvas.height) { player.y = canvas.height - player.height; player.vy = 0; }
+    }
+
     function hitPlayer() {
         if (invulnerable || isGameOver || dying) return;
         if (hasShield) {
@@ -1047,7 +1228,7 @@
             after(240, returnToMenu);
             return;
         }
-        player.x = 342; player.y = 1085; player.vx = 0;
+        player.x = 342; player.y = FLOOR_Y; player.vx = 0; player.vy = 0; player.climbing = false;
         [extraLifePU, doublePU].forEach(p => { p.falling = p.onGround = false; });
         weaponCrate.falling = weaponCrate.onGround = false;
         shieldPU.falling = shieldPU.onGround = false;
@@ -1151,7 +1332,10 @@
         weaponCrate.falling = weaponCrate.onGround = false; pickupMsg = null; currentWeapon = 'simple';
         hasShield = false; shieldBreakFrames = 0; dying = null; levelRestartFrames = 0; shieldPU.falling = shieldPU.onGround = false;
         currentLevel = 1;
-        canvas.classList.remove('mission2-bg');
+        setMissionBackground(1);
+        levelPlatforms = []; ladders = [];
+        player.y = FLOOR_Y; player.vy = 0; player.climbing = false; player.ladder = null;
+        document.getElementById('dpad-vert').style.visibility = 'hidden';
         Object.keys(keys).forEach(k => { keys[k] = false; });
         document.querySelectorAll('.t-btn.pressed').forEach(b => b.classList.remove('pressed'));
         ui.style.visibility = 'hidden';
@@ -1162,6 +1346,20 @@
     // Pixel art pequeño se amplía sin suavizar (nítido); imágenes grandes se reducen suavizadas.
     function setSmoothingFor(img, drawW) {
         ctx.imageSmoothingEnabled = img.width >= drawW;
+    }
+
+    function drawLadders(color) {
+        ladders.forEach(l => {
+            ctx.save();
+            ctx.strokeStyle = color; ctx.lineWidth = 4; ctx.globalAlpha = 0.9;
+            ctx.shadowBlur = 8; ctx.shadowColor = color;
+            ctx.beginPath();
+            ctx.moveTo(l.x - 18, l.top); ctx.lineTo(l.x - 18, l.bottom);
+            ctx.moveTo(l.x + 18, l.top); ctx.lineTo(l.x + 18, l.bottom);
+            for (let y = l.top + 14; y < l.bottom - 4; y += 24) { ctx.moveTo(l.x - 18, y); ctx.lineTo(l.x + 18, y); }
+            ctx.stroke();
+            ctx.restore();
+        });
     }
 
     function drawCharacterInRect(c, r, alpha) {
@@ -1284,23 +1482,24 @@
             if (lockWarningTimer > 0) {
                 ctx.fillStyle = "#ff0055";
                 ctx.font = "bold 28px 'Courier New'";
-                ctx.fillText("COMPLETE MISSION 1", canvas.width/2, 1020);
-                ctx.fillText("FIRST TO UNLOCK!", canvas.width/2, 1060);
+                ctx.fillText("COMPLETE MISSION " + (lockWarningMission - 1), canvas.width/2, 1090);
+                ctx.fillText("FIRST TO UNLOCK!", canvas.width/2, 1130);
             } else {
                 ctx.fillStyle = (Math.floor(Date.now()/400)%2===0)?"#fff":"#444"; 
                 ctx.font = "30px 'Courier New'"; 
-                ctx.fillText(mission2Unlocked ? "SELECT MISSION" : "PRESS MISSION 1", canvas.width/2, 1040);
+                ctx.fillText(missionUnlocked[2] ? "SELECT MISSION" : "PRESS MISSION 1", canvas.width/2, 1110);
             }
         } else if (gameState === 'select') {
             drawCharacterSelect();
         } else if (gameState === 'intro') {
             drawIntro();
         } else {
-            if (hasPlatforms() || (isBossLevel() && bossPlatform.exists)) {
-                let activePs = isBossLevel() ? [bossPlatform] : platforms;
-                let platColor = currentLevel >= 6 ? "#00ffff" : "#ff00ff";
-                let platBg = currentLevel >= 6 ? "#001a22" : "#110022";
-                activePs.forEach(p => {
+            {
+                const m = missionOf(currentLevel);
+                let platColor = ["#ff00ff", "#00ffff", "#39ff88", "#ffaa00"][m - 1];
+                let platBg = ["#110022", "#001a22", "#002211", "#221100"][m - 1];
+                drawLadders(platColor);
+                getSolidPlatforms().forEach(p => {
                     ctx.save(); ctx.fillStyle = platBg; ctx.shadowBlur = 15; ctx.shadowColor = platColor; ctx.fillRect(p.x, p.y, p.width, p.height);
                     ctx.fillStyle = "#fff"; p.stars.forEach(s => ctx.fillRect(p.x+s.x, p.y+s.y, s.size, s.size));
                     ctx.strokeStyle = platColor; ctx.lineWidth = 2.5; ctx.strokeRect(p.x, p.y, p.width, p.height); ctx.restore();
@@ -1324,9 +1523,9 @@
 
                 if (boss.vulnerable && boss.laserTimer > 70) {
                     ctx.save();
-                    let numAnillos = currentLevel === 10 ? 4 : 3;
+                    let numAnillos = currentLevel >= 10 ? 4 : 3;
                     let speedMult = (boss.laserTimer > 125) ? 2.5 : 1.2;
-                    let pulseColor = currentLevel === 10 ? "255, 0, 85" : "0, 255, 136";
+                    let pulseColor = currentLevel >= 10 ? "255, 0, 85" : "0, 255, 136";
                     for(let i = 0; i < numAnillos; i++) {
                         let fase = ( (time * 18 * speedMult) + (i * (60 / numAnillos)) ) % 60;
                         let radio = fase * 2.0;
@@ -1340,7 +1539,7 @@
 
                 ctx.save();
                 if (boss.vulnerable) {
-                    let thrusterColor = currentLevel === 10 ? "#ffaa00" : "#00ffff";
+                    let thrusterColor = currentLevel >= 10 ? "#ffaa00" : "#00ffff";
                     ctx.shadowBlur = 30; ctx.shadowColor = thrusterColor; ctx.fillStyle = thrusterColor;
                     ctx.beginPath(); ctx.ellipse(boss.x+28, bY+105, 13, 18+Math.sin(time*10)*8, 0, 0, Math.PI*2); ctx.ellipse(boss.x+82, bY+105, 13, 18+Math.sin(time*10)*8, 0, 0, Math.PI*2); ctx.fill();
                 }
@@ -1350,7 +1549,7 @@
                 ctx.restore();
                 if (boss.vulnerable) { 
                     ctx.fillStyle = "#333"; ctx.fillRect(boss.x, bY-18, boss.width, 10); 
-                    ctx.fillStyle = currentLevel === 10 ? "#ffaa00" : "#ff0055"; 
+                    ctx.fillStyle = currentLevel >= 10 ? "#ffaa00" : "#ff0055"; 
                     ctx.fillRect(boss.x, bY-18, (boss.health/boss.maxHealth)*boss.width, 10); 
                 }
             }
@@ -1384,13 +1583,15 @@
             if (!isZeroGravityLevel()) {
                 let c = (b.level === 3) ? "#ff0055" : (b.level === 2) ? "#ffaa00" : "#00d2ff";
                 if (currentLevel >= 6) c = (b.level === 3) ? "#aa00ff" : (b.level === 2) ? "#ff0055" : "#00ffcc";
+                if (currentLevel >= 11) c = (b.level === 3) ? "#00ff88" : (b.level === 2) ? "#ffee00" : "#00d2ff";
+                if (currentLevel >= 16) c = (b.level === 3) ? "#ff7700" : (b.level === 2) ? "#ffcc00" : "#ff0055";
                 let g = ctx.createRadialGradient(-b.radius*0.3,-b.radius*0.3,5,0,0,b.radius); g.addColorStop(0,c); g.addColorStop(1,"#000");
                 ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0,0,b.radius,0,Math.PI*2); ctx.fill();
             } else { 
                 ctx.beginPath(); 
                 for(let i=0;i<6;i++) ctx.lineTo(b.radius*Math.cos(i*Math.PI/3), b.radius*Math.sin(i*Math.PI/3)); 
                 ctx.closePath(); 
-                ctx.fillStyle = currentLevel >= 9 ? "#ff00aa" : "#00ff88"; 
+                ctx.fillStyle = currentLevel >= 20 ? "#ffaa00" : currentLevel >= 15 ? "#00ffcc" : currentLevel >= 9 ? "#ff00aa" : "#00ff88"; 
                 ctx.fill(); 
             }
             ctx.strokeStyle = "#fff"; ctx.lineWidth = 3; ctx.stroke(); ctx.restore();
@@ -1400,9 +1601,9 @@
             ctx.fillStyle = "rgba(0,0,0,0.85)"; ctx.fillRect(0,0,canvas.width,canvas.height);
             ctx.textAlign = "center";
             ctx.font = "bold 54px Courier New"; ctx.fillStyle = "#00ff88";
-            ctx.fillText("MISSION 1 CLEARED!", canvas.width/2, canvas.height/2 - 30);
+            ctx.fillText("MISSION " + clearedMission + " CLEARED!", canvas.width/2, canvas.height/2 - 30);
             ctx.font = "bold 32px Courier New"; ctx.fillStyle = "#ff0055";
-            ctx.fillText("MISSION 2 UNLOCKED!", canvas.width/2, canvas.height/2 + 35);
+            ctx.fillText("MISSION " + (clearedMission + 1) + " UNLOCKED!", canvas.width/2, canvas.height/2 + 35);
         }
 
         if (victory) { ctx.fillStyle = "rgba(0,0,0,0.85)"; ctx.fillRect(0,0,canvas.width,canvas.height); ctx.font = "bold 56px Courier New"; ctx.fillStyle = "#00ff88"; ctx.textAlign = "center"; ctx.fillText("MISSION ACCOMPLISHED", canvas.width/2, canvas.height/2); }
