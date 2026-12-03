@@ -281,10 +281,20 @@
     const sonidoExplosion = new Audio('efectos/explosion.mp3'); sonidoExplosion.volume = 0.5;
 
     // localStorage puede no estar disponible (modo privado, visores embebidos): el juego sigue sin guardar.
+    // Guarda el progreso en localStorage. Si el navegador lo bloquea (modo privado, visores embebidos),
+    // usa window.name como respaldo, que se conserva al recargar la página en la misma pestaña.
     const store = {
-        get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
-        set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+        _fallback() { try { return JSON.parse(window.name || '{}') || {}; } catch (e) { return {}; } },
+        get(k) {
+            try { const v = localStorage.getItem(k); if (v !== null) return v; } catch (e) {}
+            const f = this._fallback(); return k in f ? f[k] : null;
+        },
+        set(k, v) {
+            try { localStorage.setItem(k, v); } catch (e) {}
+            try { const f = this._fallback(); f[k] = v; window.name = JSON.stringify(f); } catch (e) {}
+        }
     };
+    const GAME_VERSION = 'v2.1';
 
     // --- PERSONAJES SELECCIONABLES ---
     // Cada personaje usa el PNG de "src" (cuadrado, fondo transparente). Si faltara el archivo,
@@ -444,12 +454,15 @@
             else { b.classList.add('locked'); b.innerText = '🔒 MISSION ' + m + ' (LOCKED)'; }
         });
     }
+    // Desbloquear una misión desbloquea también todas las anteriores
     function unlockMission(m) {
-        if (m > 4 || missionUnlocked[m]) return;
-        missionUnlocked[m] = true;
-        store.set('pangtavia_m' + m + '_unlocked', 'true');
+        for (let k = 2; k <= Math.min(m, 4); k++) {
+            missionUnlocked[k] = true;
+            store.set('pangtavia_m' + k + '_unlocked', 'true');
+        }
         updateMissionButtons();
     }
+    if (missionUnlocked[4]) unlockMission(4); else if (missionUnlocked[3]) unlockMission(3);
     updateMissionButtons();
 
     let score = 0, lives = 3, currentLevel = 1, time = 0;
@@ -1489,6 +1502,8 @@
                 ctx.font = "30px 'Courier New'"; 
                 ctx.fillText(missionUnlocked[2] ? "SELECT MISSION" : "PRESS MISSION 1", canvas.width/2, 1110);
             }
+            ctx.fillStyle = "#666"; ctx.font = "18px 'Courier New'"; ctx.textAlign = "right";
+            ctx.fillText(GAME_VERSION, canvas.width - 14, canvas.height - 14); ctx.textAlign = "center";
         } else if (gameState === 'select') {
             drawCharacterSelect();
         } else if (gameState === 'intro') {
