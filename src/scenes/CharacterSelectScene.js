@@ -15,7 +15,7 @@ const SELECT = {
 
 const MODE_STYLE = {
   on: { color: '#0d3d15', backgroundColor: '#ffe066' },
-  off: { color: '#dfffe0', backgroundColor: '#1d5a2b' },
+  off: { color: '#ffffff', backgroundColor: 'rgba(0, 0, 0, 0.72)' },
 };
 
 class CharacterSelectScene extends Phaser.Scene {
@@ -118,8 +118,8 @@ class CharacterSelectScene extends Phaser.Scene {
         fontFamily: 'Arial, sans-serif',
         fontSize: '16px',
         fontStyle: 'bold',
-        color: '#dfffe0',
-        backgroundColor: '#0d3d15',
+        color: '#ffffff',
+        backgroundColor: 'rgba(0, 0, 0, 0.72)',
         padding: { x: 12, y: 6 },
       })
       .setOrigin(0.5)
