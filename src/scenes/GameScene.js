@@ -84,9 +84,30 @@ const MISS_LABELS = {
 // es el arquero (con su cara). 5 tiros cada uno y, si empatan, muerte subita.
 const DUEL_ROUNDS = 5;
 
+// En la tanda el arquero no patrulla: espera quieto en el centro y, al
+// patear, adivina un lado y se tira (o a veces se queda), asi no se sabe
+// antes adonde va. Cada ronda se tira un poco mas rapido.
 function duelDifficulty(round) {
-  return { tier: 1, distance: 11, keeperMoves: true, keeperPatrolSpeed: Math.min(3, 1.2 + round * 0.2), wallActive: false };
+  return {
+    tier: 1,
+    distance: 11,
+    keeperMoves: false,
+    keeperPatrolSpeed: 0,
+    keeperDives: true,
+    diveSpeed: Math.min(7.5, 5.5 + round * 0.3), // m/s
+    wallActive: false,
+  };
 }
+
+const DIVE = {
+  REACH: 2.1, // metros que se desplaza hacia el palo
+  DELAY: 0.08, // reaccion despues del toque, en segundos
+  STAY_CHANCE: 0.2,
+  ANGLE: 25, // grados que se inclina el cuerpo al volar
+  EXTRA_WIDTH: 0.3, // los brazos estirados agrandan la zona que tapa
+  LEAN: 0.4, // y la corren hacia el lado del salto
+  CROUCH: 0, // con los brazos estirados sigue tapando arriba
+};
 
 // Indice del ganador, o null si la tanda sigue.
 function duelWinner(duel) {
@@ -290,7 +311,18 @@ class GameScene extends Phaser.Scene {
 
   // ---------- Arquero y barrera ----------
 
+  diveProgress() {
+    return this.dive && this.dive.dir ? Math.min(1, Math.abs(this.keeperX) / DIVE.REACH) : 0;
+  }
+
   updateKeeper(dt) {
+    if (this.dive && this.dive.dir) {
+      this.dive.time += dt;
+      if (this.dive.time > DIVE.DELAY) {
+        this.keeperX = Phaser.Math.Clamp(this.keeperX + this.dive.dir * this.difficulty.diveSpeed * dt, -DIVE.REACH, DIVE.REACH);
+      }
+    }
+    this.keeperSprite.setAngle(this.dive ? this.dive.dir * DIVE.ANGLE * this.diveProgress() : 0);
     if (this.difficulty.keeperMoves) {
       const limit = PITCH.GOAL_HALF_WIDTH - KEEPER.HALF_WIDTH;
       this.keeperX += this.keeperDirection * this.difficulty.keeperPatrolSpeed * dt;
@@ -322,7 +354,14 @@ class GameScene extends Phaser.Scene {
 
   bodies() {
     const list = [
-      { id: 'keeper', x: this.keeperX, z: KEEPER.Z, halfWidth: KEEPER.HALF_WIDTH, halfDepth: KEEPER.HALF_DEPTH, height: KEEPER.HEIGHT },
+      {
+        id: 'keeper',
+        x: this.keeperX + (this.dive ? this.dive.dir : 0) * DIVE.LEAN * this.diveProgress(),
+        z: KEEPER.Z,
+        halfWidth: KEEPER.HALF_WIDTH + DIVE.EXTRA_WIDTH * this.diveProgress(),
+        halfDepth: KEEPER.HALF_DEPTH,
+        height: KEEPER.HEIGHT - DIVE.CROUCH * this.diveProgress(),
+      },
     ];
     if (this.wallOn) {
       WALL.XS.forEach((x) =>
@@ -335,6 +374,10 @@ class GameScene extends Phaser.Scene {
   // ---------- Balon ----------
 
   placeBallForShot() {
+    if (this.difficulty.keeperDives) {
+      this.keeperX = 0;
+      this.dive = null;
+    }
     this.ball = createBall(0, this.distance);
     this.ballMoving = false;
     this.ballRotation = 0;
@@ -567,19 +610,40 @@ class GameScene extends Phaser.Scene {
 
   createPauseOverlay() {
     this.pauseOverlay = this.add.container(0, 0).setDepth(DEPTH.OVERLAY).setVisible(false);
-    const bg = this.add.rectangle(CENTER_X, FIELD_HEIGHT / 2, FIELD_WIDTH, FIELD_HEIGHT, 0x000000, 0.6);
-    const label = this.add
-      .text(CENTER_X, FIELD_HEIGHT / 2, 'PAUSA\nToca para continuar', {
+    // El fondo tapa el juego y se traga los toques; solo los botones hacen algo.
+    const bg = this.add.rectangle(CENTER_X, FIELD_HEIGHT / 2, FIELD_WIDTH, FIELD_HEIGHT, 0x000000, 0.65).setInteractive();
+    const title = this.add
+      .text(CENTER_X, FIELD_HEIGHT * 0.34, 'PAUSA', {
         fontFamily: 'Arial, sans-serif',
-        fontSize: '26px',
+        fontSize: '40px',
         fontStyle: 'bold',
         color: '#ffffff',
-        align: 'center',
       })
       .setOrigin(0.5);
-    bg.setInteractive();
-    bg.on('pointerdown', () => this.togglePause());
-    this.pauseOverlay.add([bg, label]);
+    const button = (y, text, colors, onTap) => {
+      const b = this.add
+        .text(CENTER_X, y, text, {
+          fontFamily: 'Arial, sans-serif',
+          fontSize: '24px',
+          fontStyle: 'bold',
+          padding: { x: 20, y: 12 },
+          fixedWidth: 260,
+          align: 'center',
+          ...colors,
+        })
+        .setOrigin(0.5)
+        .setInteractive({ useHandCursor: true });
+      b.on('pointerdown', onTap);
+      return b;
+    };
+    const resume = button(FIELD_HEIGHT * 0.47, 'CONTINUAR', { color: '#0d3d15', backgroundColor: '#ffe066' }, () =>
+      this.togglePause(),
+    );
+    const exit = button(FIELD_HEIGHT * 0.58, 'SALIR AL MENU', { color: '#ffffff', backgroundColor: '#1d5a2b' }, () => {
+      this.sfx.tap();
+      this.scene.start('MenuScene');
+    });
+    this.pauseOverlay.add([bg, title, resume, exit]);
   }
 
   togglePause() {
@@ -741,6 +805,11 @@ class GameScene extends Phaser.Scene {
     const yaw = Math.atan2(aimX - b.x, b.z);
     const pitch = solveLaunchPitch(b.x, b.z, speed, yaw, aimY);
     launchBall(b, speed, yaw, pitch, curl);
+    if (this.difficulty.keeperDives) {
+      const r = Math.random();
+      const dir = r < DIVE.STAY_CHANCE ? 0 : r < (1 + DIVE.STAY_CHANCE) / 2 ? -1 : 1;
+      this.dive = { dir, time: 0 };
+    }
 
     this.ballMoving = true;
     this.shotResolved = false;
@@ -840,7 +909,6 @@ class GameScene extends Phaser.Scene {
     d.turn = 1 - d.turn;
     this.difficulty = duelDifficulty(d.results[1].length);
     this.keeperSprite.setTexture(keeperTexture(d.players[1 - d.turn]));
-    this.keeperX = 0;
     this.stadium.setTeam(d.players[d.turn]);
     this.updateHud();
     this.placeBallForShot();
