@@ -488,26 +488,12 @@ class GameScene extends Phaser.Scene {
       .setInteractive({ useHandCursor: true });
     this.pauseButton.on('pointerdown', () => this.togglePause());
 
-    this.messageText = this.add
-      .text(CENTER_X, 400, '', {
-        fontFamily: 'Arial, sans-serif',
-        fontSize: '34px',
-        fontStyle: 'bold',
-        color: '#ffffff',
-        stroke: '#000000',
-        strokeThickness: 5,
-      })
-      .setOrigin(0.5)
-      .setAlpha(0);
-
     this.aimGraphics = this.add.graphics().setDepth(DEPTH.AIM);
-    this.comboGraphics = this.add.graphics();
+    this.fx = new GameFx(this, DEPTH.HUD + 2, CENTER_X, 400);
 
     [...this.hudItems, this.distText, this.pauseButton].forEach((o) =>
       o.setDepth(DEPTH.HUD),
     );
-    this.comboGraphics.setDepth(DEPTH.HUD + 1);
-    this.messageText.setDepth(DEPTH.HUD + 2);
 
     this.updateHud();
   }
@@ -576,7 +562,7 @@ class GameScene extends Phaser.Scene {
         .setOrigin(1, 0),
     );
 
-    // De derecha a izquierda; se ven 3 casilleros, o mas si hay vidas extra.
+    // De derecha a izquierda, las 5 casillas posibles.
     this.lifeIcons = [];
     for (let i = 0; i < MAX_LIVES; i++) {
       this.lifeIcons.push(this.add.image(FIELD_WIDTH - 24 - i * 28, 44, 'ball').setScale(0.0875));
@@ -648,12 +634,12 @@ class GameScene extends Phaser.Scene {
     }
     this.scoreText.setText(String(this.score));
     this.highScoreText.setText(String(this.highScore));
-    const slots = Math.max(START_LIVES, this.lives);
+    // Siempre se ven las 5 casillas: encendidas las vidas que tienes y
+    // apagadas las que se pueden ganar (o se han perdido).
     this.lifeIcons.forEach((icon, i) => {
-      icon.setVisible(i < slots);
-      const lost = i >= this.lives;
-      icon.setTint(lost ? 0x666666 : 0xffffff);
-      icon.setAlpha(lost ? 0.4 : 1);
+      const on = i < this.lives && i !== this.pendingLifeSlot;
+      icon.setTint(on ? 0xffffff : 0x1a1a1a);
+      icon.setAlpha(on ? 1 : 0.35);
     });
   }
 
@@ -933,6 +919,7 @@ class GameScene extends Phaser.Scene {
       this.streak = 0;
       this.lives -= 1;
       this.showMessage(MISS_LABELS[outcome] || 'FALLO', '#ff6b6b');
+      if (this.lives >= 0) this.fx.lifeLost(this.lifeIcons[this.lives]);
       this.sfx.miss();
       vibrate(25);
     }
@@ -982,69 +969,19 @@ class GameScene extends Phaser.Scene {
   }
 
   showMessage(text, color) {
-    this.messageText.setText(text);
-    this.messageText.setColor(color);
-    this.messageText.setAlign('center');
-    this.messageText.setAlpha(1);
-    this.messageText.setScale(0.7);
-    this.tweens.add({
-      targets: this.messageText,
-      scale: 1,
-      alpha: { from: 1, to: 0 },
-      duration: 1100,
-      ease: 'Cubic.Out',
-    });
+    this.fx.banner(text, color);
   }
 
-  // Estrella de celebracion dibujada a mano (sin assets), para la racha de
-  // goles seguidos: un poligono con puntas alternando radio largo/corto.
-  drawStarburst(graphics, cx, cy, spikes, outerRadius, innerRadius, color) {
-    graphics.clear();
-    graphics.fillStyle(color, 1);
-    graphics.beginPath();
-    const total = spikes * 2;
-    for (let i = 0; i < total; i++) {
-      const r = i % 2 === 0 ? outerRadius : innerRadius;
-      const angle = (Math.PI * i) / spikes - Math.PI / 2;
-      const x = cx + Math.cos(angle) * r;
-      const y = cy + Math.sin(angle) * r;
-      if (i === 0) graphics.moveTo(x, y);
-      else graphics.lineTo(x, y);
-    }
-    graphics.closePath();
-    graphics.fillPath();
-  }
-
+  // Racha de goles seguidos: rayos, confeti y cartel; si toca vida extra, un
+  // balon vuela hasta su casilla, que no se enciende hasta que llega.
   showComboCelebration(streakCount, extraLife) {
-    const cx = CENTER_X;
-    const cy = 400;
-
-    // Se dibuja centrado en el origen local y se posiciona el objeto en
-    // (cx, cy), para que el tween de escala haga "pop" desde su propio
-    // centro en vez de estirarse desde la esquina del mundo.
-    this.drawStarburst(this.comboGraphics, 0, 0, 10, extraLife ? 115 : 95, extraLife ? 80 : 60, 0xffce33);
-    this.comboGraphics.setPosition(cx, cy).setAlpha(1);
-    this.comboGraphics.setScale(0.5);
-
-    this.messageText.setText(`¡${streakCount}\nSEGUIDOS!${extraLife ? '\n+1 VIDA' : ''}`);
-    this.messageText.setColor('#7a3b00');
-    this.messageText.setAlign('center');
-    this.messageText.setAlpha(1);
-    this.messageText.setScale(0.5);
-
-    this.tweens.add({
-      targets: [this.comboGraphics, this.messageText],
-      scale: 1,
-      duration: 280,
-      ease: 'Back.Out',
-    });
-    this.tweens.add({
-      targets: [this.comboGraphics, this.messageText],
-      alpha: { from: 1, to: 0 },
-      delay: 900,
-      duration: 500,
-      ease: 'Cubic.Out',
-      onComplete: () => this.comboGraphics.clear(),
+    this.fx.celebrate(`¡${streakCount} SEGUIDOS!`);
+    if (!extraLife) return;
+    const slot = this.lives - 1;
+    this.pendingLifeSlot = slot;
+    this.fx.lifeGained(this.lifeIcons[slot], () => {
+      this.pendingLifeSlot = null;
+      this.updateHud();
     });
   }
 
