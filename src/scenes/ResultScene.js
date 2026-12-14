@@ -13,82 +13,237 @@ class ResultScene extends Phaser.Scene {
       this.createDuelResult(this.result.duel);
       return;
     }
-    const { score, goals, highScore, isNewRecord } = this.result;
+    this.createSoloResult(this.result);
+  }
 
+  // 1 jugador: resultado, y si entra en el top 10, un campo para escribir el
+  // nombre; debajo la clasificacion con nombre, escudo del jugador y puntos.
+  createSoloResult({ score, goals }) {
+    const { width, height } = this.scale;
+    const sfx = this.registry.get('sfx');
     this.add.rectangle(width / 2, height / 2, width, height, 0x0d3d15);
+    const character = this.registry.get('selectedCharacter') || CHARACTERS[DEFAULT_CHARACTER_INDEX];
 
-    const character = this.registry.get('selectedCharacter');
-    if (character) {
-      this.add.image(width / 2, height * 0.12, character.crest).setDisplaySize(100, 126);
-    }
-
+    this.add.image(62, 72, character.crest).setDisplaySize(72, 91);
     this.add
-      .text(width / 2, height * 0.24, 'FIN DE LA PARTIDA', {
+      .text(width / 2 + 34, 52, 'FIN DE LA PARTIDA', {
         fontFamily: 'Arial, sans-serif',
-        fontSize: '30px',
+        fontSize: '25px',
         fontStyle: 'bold',
         color: '#ff8a8a',
-        align: 'center',
       })
       .setOrigin(0.5);
-
     this.add
-      .text(width / 2, height * 0.36, `Puntos: ${score}  (${goals || 0} goles)`, {
+      .text(width / 2 + 34, 90, `${score} puntos · ${goals || 0} goles`, {
         fontFamily: 'Arial, sans-serif',
-        fontSize: '24px',
+        fontSize: '22px',
+        fontStyle: 'bold',
         color: '#ffffff',
       })
       .setOrigin(0.5);
 
-    this.add
-      .text(width / 2, height * 0.43, `Maxima puntuacion: ${highScore}`, {
-        fontFamily: 'Arial, sans-serif',
-        fontSize: '18px',
-        color: '#dfffe0',
-      })
-      .setOrigin(0.5);
-
-    if (isNewRecord) {
+    this.entry = { name: '', character: character.id, score, goals: goals || 0, date: Date.now() };
+    this.saved = false;
+    this.qualifies = Leaderboard.qualifies(score);
+    if (this.qualifies) this.createNameEntry(width / 2, 160);
+    else {
       this.add
-        .text(width / 2, height * 0.5, '¡NUEVO RECORD!', {
+        .text(width / 2, 160, score > 0 ? 'No has entrado en el top 10. ¡Otra vez!' : '¡A por el primer gol!', {
           fontFamily: 'Arial, sans-serif',
-          fontSize: '22px',
-          fontStyle: 'bold',
-          color: '#ffe066',
+          fontSize: '16px',
+          color: '#dfffe0',
         })
         .setOrigin(0.5);
     }
 
+    this.tableTop = 215;
+    this.tableObjects = [];
+    this.drawTable(null);
+
     const playButton = this.add
-      .text(width / 2, height * 0.64, 'JUGAR DE NUEVO', {
+      .text(width / 2 - 95, height - 62, 'JUGAR DE NUEVO', {
         fontFamily: 'Arial, sans-serif',
-        fontSize: '26px',
+        fontSize: '20px',
         fontStyle: 'bold',
         color: '#0d3d15',
-        backgroundColor: '#ffffff',
-        padding: { x: 28, y: 14 },
+        backgroundColor: '#ffd23f',
+        padding: { x: 16, y: 12 },
       })
       .setOrigin(0.5)
       .setInteractive({ useHandCursor: true });
-
     playButton.on('pointerdown', () => {
-      this.registry.get('sfx').tap();
-      this.scene.start('GameScene');
+      sfx.tap();
+      this.leave('GameScene');
     });
 
     const menuButton = this.add
-      .text(width / 2, height * 0.75, 'MENU', {
+      .text(width / 2 + 120, height - 62, 'MENÚ', {
         fontFamily: 'Arial, sans-serif',
-        fontSize: '18px',
-        color: '#dfffe0',
+        fontSize: '20px',
+        fontStyle: 'bold',
+        color: '#ffffff',
+        backgroundColor: 'rgba(0, 0, 0, 0.45)',
+        padding: { x: 18, y: 12 },
       })
       .setOrigin(0.5)
       .setInteractive({ useHandCursor: true });
-
     menuButton.on('pointerdown', () => {
-      this.registry.get('sfx').tap();
-      this.scene.start('MenuScene');
+      sfx.tap();
+      this.leave('MenuScene');
     });
+  }
+
+  // Si se va sin pulsar GUARDAR, se guarda igual con el nombre escrito (o el
+  // ultimo usado) para no perder el resultado.
+  leave(sceneKey) {
+    if (this.qualifies && !this.saved) this.saveEntry();
+    this.scene.start(sceneKey);
+  }
+
+  createNameEntry(x, y) {
+    const sfx = this.registry.get('sfx');
+    this.add
+      .text(x, y - 32, '¡ENTRAS EN EL TOP 10! ESCRIBE TU NOMBRE', {
+        fontFamily: 'Arial, sans-serif',
+        fontSize: '15px',
+        fontStyle: 'bold',
+        color: '#ffe066',
+      })
+      .setOrigin(0.5);
+
+    // Campo de texto HTML encima del lienzo (asi sale el teclado del movil).
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.maxLength = 12;
+    input.value = Leaderboard.lastName();
+    input.placeholder = 'Tu nombre';
+    input.autocomplete = 'off';
+    Object.assign(input.style, {
+      position: 'fixed',
+      boxSizing: 'border-box',
+      border: '3px solid #ffd23f',
+      borderRadius: '10px',
+      background: '#ffffff',
+      color: '#0d3d15',
+      fontFamily: 'Arial, sans-serif',
+      fontWeight: 'bold',
+      textAlign: 'center',
+      textTransform: 'uppercase',
+      outline: 'none',
+      zIndex: 10,
+    });
+    document.body.appendChild(input);
+    this.nameInput = input;
+    const box = { x: x - 175, y: y - 20, w: 230, h: 42 };
+    const place = () => {
+      const rect = this.game.canvas.getBoundingClientRect();
+      const k = rect.width / this.scale.width;
+      Object.assign(input.style, {
+        left: `${rect.left + box.x * k}px`,
+        top: `${rect.top + box.y * k}px`,
+        width: `${box.w * k}px`,
+        height: `${box.h * k}px`,
+        fontSize: `${Math.max(16, 20 * k)}px`, // 16px minimo: iOS no hace zoom
+      });
+    };
+    place();
+    window.addEventListener('resize', place);
+    const save = () => {
+      if (this.saved) return;
+      sfx.tap();
+      this.saveEntry();
+      input.blur();
+      input.remove();
+      saveButton.destroy();
+      this.add
+        .text(x, y, `¡GUARDADO, ${this.entry.name}!`, {
+          fontFamily: 'Arial, sans-serif',
+          fontSize: '20px',
+          fontStyle: 'bold',
+          color: '#ffffff',
+        })
+        .setOrigin(0.5);
+    };
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') save();
+    });
+    this.events.once('shutdown', () => {
+      window.removeEventListener('resize', place);
+      input.remove();
+    });
+
+    const saveButton = this.add
+      .text(box.x + box.w + 12, y, 'GUARDAR', {
+        fontFamily: 'Arial, sans-serif',
+        fontSize: '18px',
+        fontStyle: 'bold',
+        color: '#0d3d15',
+        backgroundColor: '#ffd23f',
+        padding: { x: 12, y: 11 },
+      })
+      .setOrigin(0, 0.5)
+      .setInteractive({ useHandCursor: true });
+    saveButton.on('pointerdown', save);
+  }
+
+  saveEntry() {
+    const typed = this.nameInput ? this.nameInput.value : '';
+    this.entry.name = Leaderboard.cleanName(typed) || Leaderboard.lastName() || 'JUGADOR';
+    this.saved = true;
+    Leaderboard.add(this.entry);
+    this.drawTable(this.entry);
+  }
+
+  // Tabla del top 10; la fila de esta partida (una vez guardada) va resaltada.
+  // Mientras no se guarda, se muestra en su puesto como "TU NOMBRE".
+  drawTable(highlight) {
+    const { width } = this.scale;
+    this.tableObjects.forEach((o) => o.destroy());
+    const objs = [];
+    const add = (o) => {
+      objs.push(o);
+      return o;
+    };
+    const top = this.tableTop;
+    const rowH = 38;
+    const left = 24;
+    const right = width - 24;
+
+    add(this.add.rectangle(width / 2, top, right - left, 36, 0x000000, 0.4).setOrigin(0.5, 0));
+    add(this.add.text(width / 2, top + 18, 'CLASIFICACIÓN', {
+      fontFamily: 'Arial, sans-serif',
+      fontSize: '20px',
+      fontStyle: 'bold',
+      color: '#ffe066',
+    }).setOrigin(0.5));
+
+    let rows = Leaderboard.load();
+    let pending = null;
+    if (!highlight && this.qualifies) {
+      pending = { ...this.entry, name: 'TU NOMBRE', pending: true };
+      rows = Leaderboard.sorted([...rows, pending]).slice(0, Leaderboard.SIZE);
+    }
+    const label = { fontFamily: 'Arial, sans-serif', fontSize: '18px', fontStyle: 'bold', color: '#ffffff' };
+    const medal = [0xffd23f, 0xcfd8dc, 0xd08a4a];
+
+    if (!rows.length) {
+      add(this.add.text(width / 2, top + 90, 'Todavía no hay resultados', { ...label, color: '#9fcfaa' }).setOrigin(0.5));
+    }
+    rows.forEach((row, i) => {
+      const y = top + 36 + 6 + i * rowH + rowH / 2;
+      const mine = row === pending || (highlight && row.date === highlight.date && row.score === highlight.score);
+      const bg = mine ? 0xffd23f : i % 2 ? 0x000000 : 0xffffff;
+      add(this.add.rectangle(width / 2, y, right - left, rowH - 4, bg, mine ? 0.95 : i % 2 ? 0.25 : 0.06));
+      const color = mine ? '#0d3d15' : '#ffffff';
+      if (i < 3) add(this.add.circle(left + 24, y, 13, medal[i]));
+      add(this.add.text(left + 24, y, String(i + 1), { ...label, color: i < 3 ? '#0d3d15' : color }).setOrigin(0.5));
+      const c = CHARACTERS.find((ch) => ch.id === row.character);
+      if (c) add(this.add.image(left + 64, y, c.crest).setDisplaySize(26, 33));
+      add(this.add.text(left + 88, y, row.name, { ...label, color, fontStyle: row.pending ? 'italic bold' : 'bold' }).setOrigin(0, 0.5));
+      add(this.add.text(right - 70, y, `${row.goals} gol${row.goals === 1 ? '' : 'es'}`, { ...label, fontSize: '13px', fontStyle: 'normal', color: mine ? '#0d3d15' : '#9fcfaa' }).setOrigin(1, 0.5));
+      add(this.add.text(right - 12, y, String(row.score), { ...label, fontSize: '20px', color }).setOrigin(1, 0.5));
+    });
+    this.tableObjects = objs;
   }
 
   createDuelResult({ players, goals, winner }) {
@@ -360,3 +515,46 @@ function makeTrophyTexture(scene) {
   ctx.stroke();
   tex.refresh();
 }
+
+// Clasificacion de 1 jugador guardada en este dispositivo (localStorage).
+const Leaderboard = {
+  KEY: 'enzoFutbolTotal_leaderboard',
+  NAME_KEY: 'enzoFutbolTotal_lastName',
+  SIZE: 10,
+  load() {
+    try {
+      const rows = JSON.parse(localStorage.getItem(this.KEY) || '[]');
+      return Array.isArray(rows) ? this.sorted(rows).slice(0, this.SIZE) : [];
+    } catch (e) {
+      return [];
+    }
+  },
+  // Mas puntos primero; a igualdad, mas goles y luego el mas antiguo.
+  sorted(rows) {
+    return [...rows].sort((a, b) => b.score - a.score || b.goals - a.goals || a.date - b.date);
+  },
+  qualifies(score) {
+    if (score <= 0) return false;
+    const rows = this.load();
+    return rows.length < this.SIZE || score > rows[rows.length - 1].score;
+  },
+  add(entry) {
+    const rows = this.sorted([...this.load(), entry]).slice(0, this.SIZE);
+    try {
+      localStorage.setItem(this.KEY, JSON.stringify(rows));
+      localStorage.setItem(this.NAME_KEY, entry.name);
+    } catch (e) {
+      // Sin almacenamiento (modo privado): la tabla vale solo para esta vez.
+    }
+  },
+  cleanName(name) {
+    return String(name || '').trim().replace(/\s+/g, ' ').toUpperCase().slice(0, 12);
+  },
+  lastName() {
+    try {
+      return localStorage.getItem(this.NAME_KEY) || '';
+    } catch (e) {
+      return '';
+    }
+  },
+};
