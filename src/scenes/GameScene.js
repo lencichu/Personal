@@ -1,134 +1,68 @@
-const MatterBody = Phaser.Physics.Matter.Matter.Body;
+// Escena del partido. La fisica del tiro vive en src/physics/ShotPhysics.js
+// (metros, gravedad, aire, efecto Magnus, rebotes) y la proyeccion a
+// pantalla en src/world/PitchCamera.js; aca se junta todo: gesto -> tiro,
+// eventos de la fisica -> resultado, y dibujo de cada cuadro.
 
 const FIELD_WIDTH = 480;
 const FIELD_HEIGHT = 800;
 const CENTER_X = FIELD_WIDTH / 2;
 
-// Espacio logico (para fisica/colisiones). No es lo mismo que la pantalla.
-const BALL_LOGICAL_START = { x: CENTER_X, y: 710 };
-const GOAL_LOGICAL_Y = 130;
-// El portero se para cerca de su propia linea (no a mitad de cancha), igual
-// que en la realidad: asi la porteria no queda tapada y el tiro tiene
-// recorrido de sobra para curvarse antes de llegar a el. Un poco mas atras
-// que el minimo posible (no pegado a GOAL_LOGICAL_Y) para dejar distancia
-// real donde un globo pueda bajar de forma visible antes del arco, en vez
-// de "caer" en de dos cuadros.
-const KEEPER_LOGICAL_Y = 215;
-// La referencia real (Flick Kick Football Legends) encuadra la camara mucho
-// mas cerca del arco: la porteria ocupa casi todo el ancho de pantalla, no
-// una franja angosta con mucho pasto alrededor. Por eso el arco es mucho
-// mas ancho que antes y la perspectiva (PERSPECTIVE_FACTOR) es mucho mas
-// plana (se achica poco de cerca a lejos), en vez del "embudo" que teniamos.
-const GOAL_HALF_WIDTH = 200;
-const GOAL_HEIGHT_LOGICAL = 133;
-const SIDE_MARGIN = 15;
+const KEEPER = {
+  Z: 0.5, // un paso delante de la linea
+  HALF_WIDTH: 0.5,
+  HALF_DEPTH: 0.2,
+  HEIGHT: 1.9,
+  // keeper_photo (400x620): la figura ocupa ~87% del alto y los pies quedan
+  // al 96%, asi que la imagen entera "mide" 1.9 / 0.87 m.
+  TEXTURE_METERS: 1.9 / 0.87,
+  FEET_ORIGIN_Y: 0.96,
+};
 
-// Transformacion en perspectiva para que se vea el balon en primer plano
-// y la porteria/portero al fondo, como en el juego original.
-const FOREGROUND_Y = 560;
-const HORIZON_Y = 280;
-const PERSPECTIVE_FACTOR = 0.85;
-// 'ball' ahora es una foto real de 256x256 (antes el placeholder dibujado a
-// mano era de 32x32, 8x mas chico) para que se vea nitida al escalarla de
-// cerca; estos valores ya estan divididos por ese 8x para que el tamaño en
-// pantalla quede igual que antes.
-const BALL_SCALE_NEAR = 0.45;
-// El balon casi al fondo tiene que verse chico frente al arco, no como una
-// pelota de playa; el portero igual, bastante mas bajo que el travesano.
-const BALL_SCALE_FAR = 0.075;
-const KEEPER_SCALE_NEAR = 1.6;
-const KEEPER_SCALE_FAR = 1.4;
-// El arquero usa 'keeper_photo' (400x620), 10x mas grande en pixeles que el
-// placeholder (40x62) del que salen KEEPER_SCALE_NEAR/FAR: se compensa solo
-// en el sprite del arquero. La barrera sigue con el placeholder chico (hasta
-// tener la foto de un familiar), por eso no lleva esta correccion.
-const KEEPER_PHOTO_SCALE_CORRECTION = 0.1;
+const WALL = {
+  XS: [-0.9, 0.9],
+  HALF_WIDTH: 0.3,
+  HALF_DEPTH: 0.2,
+  HEIGHT: 1.85,
+  TINT: 0xe05a5a,
+};
 
-// Barrera de defensores que aparece en dificultad alta (ver difficulty.js).
-const WALL_OFFSET = 140;
-const WALL_WIDTH = 34;
-const WALL_HEIGHT = 70;
-const WALL_GAP = 10;
-const WALL_TINT = 0xe05a5a;
-const KEEPER_HALF_WIDTH = 25;
+// Gesto -> tiro. Velocidades en m/s.
+const SHOT = {
+  MIN_DRAG: 30, // px de juego hacia arriba para que cuente como tiro
+  MAX_DRAG: 260,
+  SPEED_MIN: 15,
+  SPEED_MAX: 30,
+  // Velocidad del dedo (px de juego por ms) en el tramo final del gesto. Un
+  // arrastre lento da un toque suave (globo); un flick rapido, un remate.
+  FLICK_WINDOW_MS: 100,
+  FLICK_SLOW: 0.4,
+  FLICK_FAST: 2.8,
+  // A que altura cruza la linea: la marca donde se suelta el dedo sobre el arco.
+  AIM_MIN_HEIGHT: 0.4,
+  AIM_MAX_HEIGHT: 6,
+  AIM_MAX_SIDE: 10,
+  MAX_CURL: 38, // rad/s de giro con la curva maxima del dedo
+  CURVE_ANGLE_REF: Phaser.Math.DegToRad(40),
+  MIN_POINT_SPACING: 4,
+  TIMEOUT: 5, // s: si nada lo resolvio antes, el tiro quedo corto
+  STOPPED_SPEED: 0.4,
+};
 
-// ---------- Altura del tiro (globo por encima de la barrera) ----------
-// Un remate suave (poca potencia) levanta la pelota; uno fuerte sale raso,
-// como antes. WALL_REACH_HEIGHT es lo que un defensor/arquero puede tapar
-// parado; GOAL_CROSSBAR_HEIGHT es la altura del travesano (por encima de
-// eso el tiro se va por arriba del arco, no es gol aunque pase el hueco).
-const WALL_REACH_HEIGHT = 55;
-const GOAL_CROSSBAR_HEIGHT = 100;
-const MAX_LOFT_HEIGHT = 82;
-// Por debajo de esta potencia empieza a levantarse el balon; a partir de
-// ahi (remate firme) sale siempre raso.
-const LOFT_POWER_THRESHOLD = 0.6;
-const HEIGHT_VISUAL_SCALE = 1;
-// Una vez resuelto el tiro, si la pelota todavia estaba en el aire, cae por
-// su cuenta a este ritmo (unidades de altura por segundo al cuadrado) en vez
-// de quedar congelada a mitad de altura. Con el valor viejo (320) la caida
-// era correcta en los numeros pero muy lenta/sutil (hasta ~450ms) y se
-// perdia contra el cartel de "GOL": ahora es bastante mas brusca, se nota
-// como un golpe claro contra el piso en vez de un planeo.
-const POST_SHOT_GRAVITY = 900;
-
-// Curva de altura en funcion del avance del tiro (0 = pie, 1 = linea de
-// gol): una parabola "estirada" que arranca en HEIGHT_RISE_START y todavia
-// no volvio del todo a 0 en HEIGHT_FALL_END (ese cero queda fuera del rango
-// util 0-1), asi que lo que se ve en el vuelo real es solo el tramo de
-// subida y bajada bien marcado, sin el "corte" repentino que tenia antes
-// (una curva que pegaba el pico recien al final practicamente no dejaba
-// cuadros para ver caer la pelota).
-const HEIGHT_RISE_START = 0.28;
-const HEIGHT_FALL_END = 1.05;
-
-function heightShape(progress) {
-  const p = Phaser.Math.Clamp(progress, 0, 1);
-  if (p <= HEIGHT_RISE_START || p >= HEIGHT_FALL_END) return 0;
-  const range = HEIGHT_FALL_END - HEIGHT_RISE_START;
-  return (4 * (p - HEIGHT_RISE_START) * (HEIGHT_FALL_END - p)) / (range * range);
-}
-
-// Que tanto gira el balon por cada unidad de velocidad (en radianes por
-// segundo). La pelota nunca rotaba, se veia "pegada" aunque se estuviera
-// moviendo; ahora gira mas rapido cuanto mas rapido viaja, y se frena junto
-// con ella (no es una animacion de reloj aparte, sale de la velocidad real).
-const BALL_ROTATION_SPEED = 1.7;
-
-const MIN_DRAG = 40;
-const MAX_DRAG = 260;
-// Con frictionAir=0.02, un tiro pierde casi toda su velocidad en unas 580
-// unidades (justo la distancia al arco): por debajo de ~14 de velocidad
-// inicial se quedaba corto antes de llegar, lo que rompia el globo (nunca
-// alcanzaba a pasar la barrera porque ni siquiera llegaba). 14 asegura que
-// hasta el remate mas suave complete el recorrido.
-const MIN_SPEED = 14;
-const MAX_SPEED = 20;
-const MAX_DX = 160;
-const MAX_ANGLE_RAD = Phaser.Math.DegToRad(28);
-// El efecto se aplica durante todo el vuelo (no solo al salir el tiro), para
-// que la pelota se vaya curvando de a poco como una rosca real en vez de
-// pegar un "tiron" cerca del pie y despues seguir derecha el resto del
-// camino. CURVE_DECAY es por frame a 60fps: con 0.996 el empuje lateral
-// sigue bien presente incluso pasado un segundo de vuelo.
-const CURVE_STRENGTH = 12;
-const CURVE_DECAY = 0.996;
-const STOP_SPEED_THRESHOLD = 0.6;
-// Angulo de giro (primera mitad del trazo vs. segunda) que ya da el efecto
-// maximo. Mas alla de esto no se gana mas curva, solo hace falta un giro
-// mas marcado para llegar al tope.
-const CURVE_ANGLE_REF = Phaser.Math.DegToRad(40);
-const MIN_POINT_SPACING = 4;
-// Ventana final del gesto (en ms) usada para medir que tan rapido fue el
-// "flickazo" al soltar. FLICK_SPEED_REF esta en px/ms y es el valor que ya
-// da la bonificacion de potencia maxima; probablemente haya que afinarlo
-// con pruebas en un celular real, la velocidad de un dedo real no es la
-// misma que la de un mouse.
-const FLICK_WINDOW_MS = 120;
-const FLICK_SPEED_REF = 1.6;
-
+const RESET_DELAY_MS = 1500;
+const COMBO_RESET_DELAY_MS = 2000;
 const START_LIVES = 3;
 const HIGH_SCORE_KEY = 'flickKickFamily_highScore';
+
+// Orden de dibujo: lo mas cercano a la camara (z mayor) va arriba.
+const depthForZ = (z) => 100 + z * 10;
+const DEPTH = { BACKDROP: 0, AIM: 900, HUD: 1000, OVERLAY: 2000 };
+
+// Hora del toque segun el propio evento, no la de cuando lo procesamos: si
+// varios movimientos se procesan en el mismo cuadro, con performance.now()
+// parecerian instantaneos y la velocidad del flick saldria mal.
+function eventTime(pointer) {
+  return pointer.event && pointer.event.timeStamp ? pointer.event.timeStamp : performance.now();
+}
 
 // navigator.vibrate no existe en todos los navegadores (iOS Safari, por
 // ejemplo, no lo soporta nunca); el chequeo evita que reviente ahi.
@@ -136,21 +70,6 @@ function vibrate(msOrPattern) {
   if (navigator.vibrate) {
     navigator.vibrate(msOrPattern);
   }
-}
-
-function depthT(logicalY) {
-  const t = (BALL_LOGICAL_START.y - logicalY) / (BALL_LOGICAL_START.y - GOAL_LOGICAL_Y);
-  return Phaser.Math.Clamp(t, 0, 1);
-}
-
-function toScreen(logicalX, logicalY) {
-  const t = depthT(logicalY);
-  const spread = Phaser.Math.Linear(1, PERSPECTIVE_FACTOR, t);
-  return {
-    x: CENTER_X + (logicalX - CENTER_X) * spread,
-    y: Phaser.Math.Linear(FOREGROUND_Y, HORIZON_Y, t),
-    t,
-  };
 }
 
 class GameScene extends Phaser.Scene {
@@ -164,323 +83,293 @@ class GameScene extends Phaser.Scene {
     this.streak = 0;
     this.highScore = parseInt(localStorage.getItem(HIGH_SCORE_KEY) || '0', 10);
     this.difficulty = getDifficulty(this.score);
-    this.currentTier = -1;
-    this.wallActive = false;
 
-    this.shotInFlight = false;
+    this.ballMoving = false;
     this.shotResolved = false;
+    this.shotTime = 0;
     this.canShoot = true;
     this.dragging = false;
     this.dragPoints = [];
-    this.curveAccel = 0;
-    this.ballHeight = 0;
-    this.loftPeakHeight = 0;
-    this.ballFallVelocity = 0;
     this.ballRotation = 0;
     this.paused = false;
+
+    this.keeperX = 0;
+    this.keeperDirection = 1;
   }
 
   create() {
     this.sfx = this.registry.get('sfx');
-    this.createBackground();
-    this.createPitch();
-    this.createGoalPhysics();
-    this.createBounds();
-    this.applyDifficultyVisuals(true);
-    this.createKeeper();
-    this.refreshWall();
-    this.createBall();
+
+    this.backdrop = this.add.graphics().setDepth(DEPTH.BACKDROP);
+    this.crowd = this.add.tileSprite(CENTER_X, 0, FIELD_WIDTH, 10, 'crowd_pattern').setDepth(DEPTH.BACKDROP + 1);
+    this.pitchLines = this.add.graphics().setDepth(DEPTH.BACKDROP + 2);
+    this.netGraphics = this.add.graphics().setDepth(depthForZ(-PITCH.NET_DEPTH));
+    this.frameGraphics = this.add.graphics().setDepth(depthForZ(0));
+
+    this.keeperSprite = this.add.image(0, 0, 'keeper_photo').setOrigin(0.5, KEEPER.FEET_ORIGIN_Y);
+    this.wallSprites = WALL.XS.map(() =>
+      this.add.image(0, 0, 'defender_placeholder').setOrigin(0.5, 1).setTint(WALL.TINT).setVisible(false),
+    );
+
+    // Tamaño fijo y se escala: cambiarle el tamaño a una elipse cada cuadro la descentra.
+    this.ballShadow = this.add.ellipse(0, 0, 100, 30, 0x000000, 0.35);
+    this.ballSprite = this.add.image(0, 0, 'ball');
+
+    this.setupDistance();
+    this.placeBallForShot();
+
     this.createHud();
     this.createPauseOverlay();
     this.createInput();
-
-    this.matter.world.on('collisionstart', this.handleCollision, this);
   }
 
-  createGoalPhysics() {
-    const leftX = CENTER_X - GOAL_HALF_WIDTH;
-    const rightX = CENTER_X + GOAL_HALF_WIDTH;
+  // ---------- Cancha (depende de la distancia del tiro) ----------
 
-    // Sensores (no cuerpos solidos): asi no rebotan al balon y nuestro propio
-    // codigo decide, segun la altura del tiro, si lo dejan pasar o no.
-    this.matter.add.rectangle(leftX, GOAL_LOGICAL_Y + 25, 8, 60, { isStatic: true, isSensor: true, label: 'post' });
-    this.matter.add.rectangle(rightX, GOAL_LOGICAL_Y + 25, 8, 60, { isStatic: true, isSensor: true, label: 'post' });
-
-    this.matter.add.rectangle(CENTER_X, GOAL_LOGICAL_Y - 6, GOAL_HALF_WIDTH * 2 - 10, 14, {
-      isStatic: true,
-      isSensor: true,
-      label: 'goalSensor',
-    });
-
-    this.matter.add.rectangle(CENTER_X, GOAL_LOGICAL_Y - 34, GOAL_HALF_WIDTH * 2 - 10, 10, {
-      isStatic: true,
-      label: 'net',
-      restitution: 0.05,
-    });
+  setupDistance() {
+    this.distance = this.difficulty.distance;
+    this.camera3d = new PitchCamera(this.distance, FIELD_WIDTH);
+    this.wallZ = this.distance - PITCH.WALL_DISTANCE;
+    this.wallOn = this.difficulty.wallActive && this.wallZ > 1.5;
+    this.drawBackdrop();
+    this.drawGoal();
+    this.wallSprites.forEach((sprite) => sprite.setVisible(this.wallOn));
   }
 
-  createBounds() {
-    const leftX = CENTER_X - GOAL_HALF_WIDTH;
-    const rightX = CENTER_X + GOAL_HALF_WIDTH;
-    const wallY = GOAL_LOGICAL_Y - 4;
+  drawBackdrop() {
+    const cam = this.camera3d;
+    const g = this.backdrop;
+    g.clear();
 
-    const leftSegW = leftX - SIDE_MARGIN;
-    const rightSegW = FIELD_WIDTH - SIDE_MARGIN - rightX;
+    // Tribuna: un plano vertical lejos detras del arco, con una valla de
+    // publicidad oscura abajo para que la red se lea contra un fondo liso.
+    const STAND_Z = -20;
+    const standTop = cam.project(0, 6, STAND_Z).y;
+    const boardTop = cam.project(0, 1, STAND_Z).y;
+    const standBottom = cam.project(0, 0, STAND_Z).y;
 
-    this.matter.add.rectangle(SIDE_MARGIN + leftSegW / 2, wallY, leftSegW, 16, {
-      isStatic: true,
-      label: 'backWall',
-    });
-    this.matter.add.rectangle(rightX + rightSegW / 2, wallY, rightSegW, 16, {
-      isStatic: true,
-      label: 'backWall',
-    });
+    g.fillStyle(0x3f9fdc, 1);
+    g.fillRect(0, 0, FIELD_WIDTH, standTop);
+    g.fillStyle(0x7fc4e8, 1);
+    g.fillRect(0, standTop - 40, FIELD_WIDTH, 40);
 
-    this.matter.add.rectangle(SIDE_MARGIN / 2, FIELD_HEIGHT / 2, SIDE_MARGIN, FIELD_HEIGHT, {
-      isStatic: true,
-      label: 'sideWall',
-    });
-    this.matter.add.rectangle(FIELD_WIDTH - SIDE_MARGIN / 2, FIELD_HEIGHT / 2, SIDE_MARGIN, FIELD_HEIGHT, {
-      isStatic: true,
-      label: 'sideWall',
-    });
-  }
+    this.crowd.setPosition(CENTER_X, (standTop + boardTop) / 2);
+    this.crowd.setSize(FIELD_WIDTH, boardTop - standTop);
+    g.fillStyle(0x16324f, 1);
+    g.fillRect(0, boardTop, FIELD_WIDTH, standBottom - boardTop);
 
-  // ---------- Escenario ----------
+    // Cesped con franjas de corte cada 4 m: dan la sensacion de profundidad.
+    g.fillStyle(0x1e7a34, 1);
+    g.fillRect(0, standBottom, FIELD_WIDTH, FIELD_HEIGHT - standBottom);
+    const STRIPE = 4;
+    for (let z = STAND_Z, i = 0; z < cam.pos.z; z += STRIPE, i++) {
+      if (i % 2) continue;
+      this.fillGroundQuad(g, z, Math.min(z + STRIPE, cam.pos.z), 0x23893b);
+    }
 
-  createBackground() {
-    this.add.rectangle(CENTER_X, 100, FIELD_WIDTH, 200, 0x3f9fdc);
-    this.add.rectangle(CENTER_X, 230, FIELD_WIDTH, 60, 0x7fc4e8);
-
-    this.crowd = this.add.tileSprite(CENTER_X, 340, FIELD_WIDTH, 120, 'crowd_pattern');
-
-    this.add.rectangle(CENTER_X, 268, FIELD_WIDTH, 16, 0x9fb4c2);
-    for (let x = 20; x < FIELD_WIDTH; x += 60) {
-      this.add.circle(x, 260, 4, 0xf2f2f2);
+    // Lineas: de gol, area chica, area grande y punto penal.
+    const lines = this.pitchLines;
+    lines.clear();
+    const white = (a, b) => this.drawGroundLine(lines, a, b);
+    white({ x: -30, z: 0 }, { x: 30, z: 0 });
+    for (const [halfW, depth] of [[9.16, 5.5], [20.16, 16.5]]) {
+      white({ x: -halfW, z: 0 }, { x: -halfW, z: depth });
+      white({ x: halfW, z: 0 }, { x: halfW, z: depth });
+      white({ x: -halfW, z: depth }, { x: halfW, z: depth });
+    }
+    const spot = cam.project(0, 0, 11);
+    const spotFar = cam.project(0, 0, 11 - 0.11);
+    const spotNear = cam.project(0, 0, 11 + 0.11);
+    if (spot && spotFar && spotNear) {
+      lines.fillStyle(0xffffff, 0.3);
+      lines.fillEllipse(spot.x, spot.y, 0.22 * spot.scale, spotNear.y - spotFar.y);
     }
   }
 
-  createPitch() {
-    const pitch = this.add.graphics();
-    pitch.fillStyle(0x1e7a34, 1);
-    pitch.beginPath();
-    pitch.moveTo(0, FIELD_HEIGHT);
-    pitch.lineTo(FIELD_WIDTH, FIELD_HEIGHT);
-    pitch.lineTo(CENTER_X + (FIELD_WIDTH / 2) * PERSPECTIVE_FACTOR, HORIZON_Y);
-    pitch.lineTo(CENTER_X - (FIELD_WIDTH / 2) * PERSPECTIVE_FACTOR, HORIZON_Y);
-    pitch.closePath();
-    pitch.fillPath();
-
-    pitch.lineStyle(3, 0xffffff, 0.35);
-    for (let i = 1; i <= 3; i++) {
-      const ly = Phaser.Math.Linear(FIELD_HEIGHT, HORIZON_Y, i / 4);
-      const t = depthT(Phaser.Math.Linear(BALL_LOGICAL_START.y, GOAL_LOGICAL_Y, i / 4));
-      const spread = Phaser.Math.Linear(1, PERSPECTIVE_FACTOR, t);
-      const halfW = (FIELD_WIDTH / 2) * spread;
-      pitch.beginPath();
-      pitch.moveTo(CENTER_X - halfW, ly);
-      pitch.lineTo(CENTER_X + halfW, ly);
-      pitch.strokePath();
-    }
-
-    this.goalGraphics = this.add.graphics();
+  fillGroundQuad(g, z0, z1, color) {
+    const cam = this.camera3d;
+    const near = cam.projectSegment({ x: -60, y: 0, z: z1 }, { x: 60, y: 0, z: z1 });
+    const far = cam.projectSegment({ x: -60, y: 0, z: z0 }, { x: 60, y: 0, z: z0 });
+    if (!near || !far) return;
+    g.fillStyle(color, 1);
+    g.fillPoints([far[0], far[1], near[1], near[0]], true);
   }
 
-  applyDifficultyVisuals(force) {
-    const d = this.difficulty;
-    if (!force && d.tier === this.currentTier) return;
-    this.currentTier = d.tier;
-
-    const scale = d.visualDistanceScale;
-    const leftX = CENTER_X - GOAL_HALF_WIDTH;
-    const rightX = CENTER_X + GOAL_HALF_WIDTH;
-    const leftScreen = toScreen(leftX, GOAL_LOGICAL_Y);
-    const rightScreen = toScreen(rightX, GOAL_LOGICAL_Y);
-    // Misma logica de perspectiva que el ancho (toScreen), para que el arco
-    // mantenga una proporcion realista en vez de verse casi cuadrado.
-    const postH = GOAL_HEIGHT_LOGICAL * PERSPECTIVE_FACTOR * scale;
-    // El "piso" que usa toScreen() (interpolacion lineal entre FOREGROUND_Y
-    // y HORIZON_Y) no es el mismo piso donde se dibuja la base del arco: el
-    // marco se dibuja desde HORIZON_Y (arriba, el travesano) hacia abajo
-    // postH unidades hasta la base de los palos. El portero/barrera paran
-    // ahi, en esa base, asi que hay que sumarles ese offset o quedan
-    // flotando por encima del pasto.
-    this.groundOffset = postH;
-
-    this.goalGraphics.clear();
-    this.goalGraphics.lineStyle(2, 0xffffff, 0.5);
-    for (let gx = leftScreen.x; gx <= rightScreen.x; gx += 10) {
-      this.goalGraphics.lineBetween(gx, HORIZON_Y, gx, HORIZON_Y + postH);
-    }
-    for (let gy = HORIZON_Y; gy <= HORIZON_Y + postH; gy += 8) {
-      this.goalGraphics.lineBetween(leftScreen.x, gy, rightScreen.x, gy);
-    }
-    this.goalGraphics.fillStyle(0xffffff, 1);
-    this.goalGraphics.fillRect(leftScreen.x - 3, HORIZON_Y - 4, 6, postH + 4);
-    this.goalGraphics.fillRect(rightScreen.x - 3, HORIZON_Y - 4, 6, postH + 4);
-    this.goalGraphics.fillRect(leftScreen.x - 3, HORIZON_Y - 4, rightScreen.x - leftScreen.x + 6, 5);
-
-    if (this.keeperSprite) {
-      this.keeperBaseScale = Phaser.Math.Linear(KEEPER_SCALE_NEAR, KEEPER_SCALE_FAR, depthT(KEEPER_LOGICAL_Y)) * scale;
-      this.syncKeeperVisual();
-    }
-    if (this.wallSprites) {
-      this.syncWallVisual();
+  drawGroundLine(g, a, b) {
+    // En tramos cortos para que el grosor acompañe la perspectiva.
+    const pieces = 12;
+    for (let i = 0; i < pieces; i++) {
+      const t0 = i / pieces;
+      const t1 = (i + 1) / pieces;
+      const seg = this.camera3d.projectSegment(
+        { x: a.x + (b.x - a.x) * t0, y: 0, z: a.z + (b.z - a.z) * t0 },
+        { x: a.x + (b.x - a.x) * t1, y: 0, z: a.z + (b.z - a.z) * t1 },
+      );
+      if (!seg) continue;
+      g.lineStyle(Math.max(1, 0.12 * (seg[0].scale + seg[1].scale) / 2), 0xffffff, 0.75);
+      g.lineBetween(seg[0].x, seg[0].y, seg[1].x, seg[1].y);
     }
   }
 
-  // ---------- Portero ----------
-  // Se mueve a velocidad constante de un lado a otro (sin reaccionar al
-  // tiro), para que el jugador pueda calcular el hueco. Por debajo del
-  // tier 1 de dificultad se queda quieto en el centro.
+  drawGoal() {
+    const cam = this.camera3d;
+    const W = PITCH.GOAL_HALF_WIDTH;
+    const H = PITCH.CROSSBAR;
+    const D = -PITCH.NET_DEPTH;
 
-  createKeeper() {
-    this.keeperBody = this.matter.add.rectangle(CENTER_X, KEEPER_LOGICAL_Y, 50, 90, {
-      isStatic: true,
-      isSensor: true,
-      label: 'keeper',
-    });
-
-    this.keeperBaseScale = Phaser.Math.Linear(KEEPER_SCALE_NEAR, KEEPER_SCALE_FAR, depthT(KEEPER_LOGICAL_Y));
-    // Origen en la base (pies), no en el centro: si no, al agrandar tanto el
-    // sprite para el nuevo encuadre, la mitad de arriba queda flotando por
-    // encima de la linea de pasto/travesano en vez de pisar el suelo.
-    this.keeperSprite = this.add.image(CENTER_X, HORIZON_Y, 'keeper_photo').setOrigin(0.5, 1);
-    this.syncKeeperVisual();
-
-    this.keeperDirection = 1;
-    this.keeperLeftLimit = CENTER_X - GOAL_HALF_WIDTH + KEEPER_HALF_WIDTH;
-    this.keeperRightLimit = CENTER_X + GOAL_HALF_WIDTH - KEEPER_HALF_WIDTH;
-  }
-
-  syncKeeperVisual() {
-    const screen = toScreen(this.keeperBody.position.x, KEEPER_LOGICAL_Y);
-    this.keeperSprite
-      .setPosition(screen.x, screen.y + this.groundOffset)
-      .setScale(this.keeperBaseScale * KEEPER_PHOTO_SCALE_CORRECTION);
-  }
-
-  updateKeeperPatrol(delta) {
-    if (!this.difficulty.keeperMoves) return;
-
-    const current = this.keeperBody.position.x;
-    let next = current + this.keeperDirection * this.difficulty.keeperPatrolSpeed * (delta / 1000);
-
-    if (next >= this.keeperRightLimit) {
-      next = this.keeperRightLimit;
-      this.keeperDirection = -1;
-    } else if (next <= this.keeperLeftLimit) {
-      next = this.keeperLeftLimit;
-      this.keeperDirection = 1;
+    const net = this.netGraphics;
+    net.clear();
+    net.lineStyle(1, 0xffffff, 0.35);
+    const line = (a, b) => {
+      const p = cam.project(a[0], a[1], a[2]);
+      const q = cam.project(b[0], b[1], b[2]);
+      if (p && q) net.lineBetween(p.x, p.y, q.x, q.y);
+    };
+    const MESH = 0.3;
+    for (let x = -W; x <= W + 1e-6; x += MESH) {
+      line([x, 0, D], [x, H, D]); // fondo
+      line([x, H, D], [x, H, 0]); // techo
+    }
+    for (let y = 0; y <= H + 1e-6; y += MESH) {
+      line([-W, y, D], [W, y, D]);
+      line([-W, y, D], [-W, y, 0]); // laterales
+      line([W, y, D], [W, y, 0]);
+    }
+    for (let z = D; z <= 0; z += MESH) {
+      line([-W, 0, z], [-W, H, z]);
+      line([W, 0, z], [W, H, z]);
+      line([-W, H, z], [W, H, z]);
     }
 
-    MatterBody.setPosition(this.keeperBody, { x: next, y: KEEPER_LOGICAL_Y });
-    this.syncKeeperVisual();
-  }
-
-  // ---------- Barrera ----------
-  // Dos defensores fijos a los costados del arquero, que aparecen en
-  // dificultad alta (ver difficulty.js). No se mueven: tapan el centro y
-  // dejan los huecos laterales (entre barrera y palo) como vias de gol.
-
-  refreshWall() {
-    if (this.difficulty.wallActive && !this.wallActive) {
-      this.wallActive = true;
-      this.createWallDefenders();
-
-      const corridorHalf = WALL_OFFSET - WALL_WIDTH / 2 - WALL_GAP - KEEPER_HALF_WIDTH;
-      this.keeperLeftLimit = Math.max(this.keeperLeftLimit, CENTER_X - corridorHalf);
-      this.keeperRightLimit = Math.min(this.keeperRightLimit, CENTER_X + corridorHalf);
-
-      const clampedX = Phaser.Math.Clamp(this.keeperBody.position.x, this.keeperLeftLimit, this.keeperRightLimit);
-      MatterBody.setPosition(this.keeperBody, { x: clampedX, y: KEEPER_LOGICAL_Y });
-      this.syncKeeperVisual();
-    } else if (this.wallActive) {
-      this.syncWallVisual();
-    }
-  }
-
-  createWallDefenders() {
-    this.wallBodies = [];
-    this.wallSprites = [];
+    const frame = this.frameGraphics;
+    frame.clear();
+    frame.fillStyle(0xffffff, 1);
+    const thick = PITCH.POST_RADIUS * 2;
     for (const side of [-1, 1]) {
-      const x = CENTER_X + side * WALL_OFFSET;
-      const body = this.matter.add.rectangle(x, KEEPER_LOGICAL_Y, WALL_WIDTH, WALL_HEIGHT, {
-        isStatic: true,
-        isSensor: true,
-        label: 'wallDefender',
-      });
-      const sprite = this.add.image(CENTER_X, HORIZON_Y, 'defender_placeholder').setOrigin(0.5, 1).setTint(WALL_TINT);
-      this.wallBodies.push(body);
-      this.wallSprites.push(sprite);
+      const bottom = cam.project(side * W, 0, 0);
+      const top = cam.project(side * W, H + PITCH.POST_RADIUS, 0);
+      const w = thick * bottom.scale;
+      frame.fillRect(bottom.x - w / 2, top.y, w, bottom.y - top.y);
     }
-    this.syncWallVisual();
+    const left = cam.project(-W - PITCH.POST_RADIUS, H, 0);
+    const right = cam.project(W + PITCH.POST_RADIUS, H, 0);
+    const barH = thick * left.scale;
+    frame.fillRect(left.x, left.y - barH / 2, right.x - left.x, barH);
   }
 
-  syncWallVisual() {
-    this.wallBodies.forEach((body, i) => {
-      const screen = toScreen(body.position.x, KEEPER_LOGICAL_Y);
-      this.wallSprites[i].setPosition(screen.x, screen.y + this.groundOffset).setScale(this.keeperBaseScale * 0.92);
-    });
+  // ---------- Arquero y barrera ----------
+
+  updateKeeper(dt) {
+    if (this.difficulty.keeperMoves) {
+      const limit = PITCH.GOAL_HALF_WIDTH - KEEPER.HALF_WIDTH;
+      this.keeperX += this.keeperDirection * this.difficulty.keeperPatrolSpeed * dt;
+      if (this.keeperX > limit) {
+        this.keeperX = limit;
+        this.keeperDirection = -1;
+      } else if (this.keeperX < -limit) {
+        this.keeperX = -limit;
+        this.keeperDirection = 1;
+      }
+    }
+    const feet = this.camera3d.project(this.keeperX, 0, KEEPER.Z);
+    const height = KEEPER.TEXTURE_METERS * feet.scale;
+    this.keeperSprite
+      .setPosition(feet.x, feet.y)
+      .setDisplaySize((height * this.keeperSprite.width) / this.keeperSprite.height, height)
+      .setDepth(depthForZ(KEEPER.Z));
+
+    if (this.wallOn) {
+      WALL.XS.forEach((x, i) => {
+        const p = this.camera3d.project(x, 0, this.wallZ);
+        this.wallSprites[i]
+          .setPosition(p.x, p.y)
+          .setDisplaySize(WALL.HALF_WIDTH * 2.4 * p.scale, WALL.HEIGHT * p.scale)
+          .setDepth(depthForZ(this.wallZ));
+      });
+    }
+  }
+
+  bodies() {
+    const list = [
+      { id: 'keeper', x: this.keeperX, z: KEEPER.Z, halfWidth: KEEPER.HALF_WIDTH, halfDepth: KEEPER.HALF_DEPTH, height: KEEPER.HEIGHT },
+    ];
+    if (this.wallOn) {
+      WALL.XS.forEach((x) =>
+        list.push({ id: 'wall', x, z: this.wallZ, halfWidth: WALL.HALF_WIDTH, halfDepth: WALL.HALF_DEPTH, height: WALL.HEIGHT }),
+      );
+    }
+    return list;
   }
 
   // ---------- Balon ----------
 
-  createBall() {
-    this.ballBody = this.matter.add.circle(BALL_LOGICAL_START.x, BALL_LOGICAL_START.y, 16, {
-      restitution: 0.55,
-      frictionAir: 0.02,
-      friction: 0,
-      label: 'ball',
-    });
-
-    this.ballShadow = this.add.ellipse(CENTER_X, FOREGROUND_Y + 18, 60, 16, 0x000000, 0.35);
-    this.ballSprite = this.add.image(CENTER_X, FOREGROUND_Y, 'ball').setScale(BALL_SCALE_NEAR);
+  placeBallForShot() {
+    this.ball = createBall(0, this.distance);
+    this.ballMoving = false;
+    this.ballRotation = 0;
+    this.syncBallVisual();
   }
 
   syncBallVisual() {
-    const pos = this.ballBody.position;
-    const screen = toScreen(pos.x, pos.y);
-    const scale = Phaser.Math.Linear(BALL_SCALE_NEAR, BALL_SCALE_FAR, screen.t);
-    const heightNorm = Phaser.Math.Clamp(this.ballHeight / MAX_LOFT_HEIGHT, 0, 1);
-    const liftPx = this.ballHeight * HEIGHT_VISUAL_SCALE;
+    const b = this.ball;
+    const center = this.camera3d.project(b.x, b.y, b.z);
+    const ground = this.camera3d.project(b.x, 0, b.z);
+    if (!center || !ground) {
+      this.ballSprite.setVisible(false);
+      this.ballShadow.setVisible(false);
+      return;
+    }
+    const size = PITCH.BALL_RADIUS * 2 * center.scale;
+    this.ballSprite
+      .setVisible(true)
+      .setPosition(center.x, center.y)
+      .setDisplaySize(size, size)
+      .setRotation(this.ballRotation)
+      .setDepth(depthForZ(b.z));
 
-    // La sombra se queda en el piso (posicion normal); la pelota se levanta
-    // por encima de ella segun la altura. Esa separacion es lo que vende la
-    // ilusion de que el balon esta en el aire. De paso, la sombra se achica
-    // y se desvanece un poco mientras mas alto esta, como una sombra real.
-    this.ballSprite.setPosition(screen.x, screen.y - liftPx).setScale(scale).setRotation(this.ballRotation);
-    this.ballShadow.setPosition(screen.x, screen.y + 6 * scale);
-    this.ballShadow.setScale(scale * (1 - heightNorm * 0.35));
-    this.ballShadow.setAlpha(0.35 * (1 - screen.t * 0.6) * (1 - heightNorm * 0.5));
+    // La sombra queda en el piso: se separa de la pelota cuanto mas alto va,
+    // y se achica y aclara con la altura.
+    const lift = Math.max(0, b.y - PITCH.BALL_RADIUS);
+    const fade = Phaser.Math.Clamp(1 - lift / 3, 0.25, 1);
+    const shadowW = PITCH.BALL_RADIUS * 2.4 * ground.scale * (0.6 + 0.4 * fade);
+    this.ballShadow
+      .setVisible(true)
+      .setPosition(ground.x, ground.y)
+      .setScale(shadowW / 100)
+      .setAlpha(0.35 * fade)
+      .setDepth(depthForZ(b.z) - 0.5);
   }
 
   // ---------- HUD ----------
 
   createHud() {
+    const hud = [];
     // Retrato + nombre del jugador elegido en CharacterSelectScene. Es solo
     // cosmetico (no afecta la jugabilidad), va arriba al centro donde hay
     // espacio libre entre el marcador y las vidas.
     const character = this.registry.get('selectedCharacter');
     if (character) {
-      this.add.image(CENTER_X, 30, 'avatar_placeholder').setTint(character.tint).setScale(0.5);
-      this.add.circle(CENTER_X, 30, 17).setStrokeStyle(2, 0xffffff, 0.7);
-      this.add
-        .text(CENTER_X, 56, character.name, {
-          fontFamily: 'Arial, sans-serif',
-          fontSize: '11px',
-          fontStyle: 'bold',
-          color: '#ffffff',
-        })
-        .setOrigin(0.5);
+      hud.push(this.add.image(CENTER_X, 30, 'avatar_placeholder').setTint(character.tint).setScale(0.5));
+      hud.push(this.add.circle(CENTER_X, 30, 17).setStrokeStyle(2, 0xffffff, 0.7));
+      hud.push(
+        this.add
+          .text(CENTER_X, 56, character.name, {
+            fontFamily: 'Arial, sans-serif',
+            fontSize: '11px',
+            fontStyle: 'bold',
+            color: '#ffffff',
+          })
+          .setOrigin(0.5),
+      );
     }
 
-    this.add.text(16, 16, 'PUNTUACION', {
-      fontFamily: 'Arial, sans-serif',
-      fontSize: '15px',
-      fontStyle: 'bold',
-      color: '#ffffff',
-    });
+    hud.push(
+      this.add.text(16, 16, 'PUNTUACION', {
+        fontFamily: 'Arial, sans-serif',
+        fontSize: '15px',
+        fontStyle: 'bold',
+        color: '#ffffff',
+      }),
+    );
 
     this.scoreText = this.add.text(16, 36, '0', {
       fontFamily: 'Arial, sans-serif',
@@ -491,12 +380,14 @@ class GameScene extends Phaser.Scene {
       padding: { x: 10, y: 4 },
     });
 
-    this.add.text(16, 78, 'MAXIMA PUNTUACION', {
-      fontFamily: 'Arial, sans-serif',
-      fontSize: '12px',
-      fontStyle: 'bold',
-      color: '#ffffff',
-    });
+    hud.push(
+      this.add.text(16, 78, 'MAXIMA PUNTUACION', {
+        fontFamily: 'Arial, sans-serif',
+        fontSize: '12px',
+        fontStyle: 'bold',
+        color: '#ffffff',
+      }),
+    );
 
     this.highScoreText = this.add.text(16, 94, String(this.highScore), {
       fontFamily: 'Arial, sans-serif',
@@ -504,12 +395,16 @@ class GameScene extends Phaser.Scene {
       color: '#ffffff',
     });
 
-    this.add.text(FIELD_WIDTH - 16, 16, 'VIDAS', {
-      fontFamily: 'Arial, sans-serif',
-      fontSize: '15px',
-      fontStyle: 'bold',
-      color: '#ffffff',
-    }).setOrigin(1, 0);
+    hud.push(
+      this.add
+        .text(FIELD_WIDTH - 16, 16, 'VIDAS', {
+          fontFamily: 'Arial, sans-serif',
+          fontSize: '15px',
+          fontStyle: 'bold',
+          color: '#ffffff',
+        })
+        .setOrigin(1, 0),
+    );
 
     this.lifeIcons = [];
     for (let i = 0; i < START_LIVES; i++) {
@@ -539,7 +434,7 @@ class GameScene extends Phaser.Scene {
     this.pauseButton.on('pointerdown', () => this.togglePause());
 
     this.messageText = this.add
-      .text(CENTER_X, HORIZON_Y + 60, '', {
+      .text(CENTER_X, 400, '', {
         fontFamily: 'Arial, sans-serif',
         fontSize: '34px',
         fontStyle: 'bold',
@@ -550,9 +445,14 @@ class GameScene extends Phaser.Scene {
       .setOrigin(0.5)
       .setAlpha(0);
 
-    this.aimGraphics = this.add.graphics();
-    this.comboGraphics = this.add.graphics().setDepth(5);
-    this.messageText.setDepth(6);
+    this.aimGraphics = this.add.graphics().setDepth(DEPTH.AIM);
+    this.comboGraphics = this.add.graphics();
+
+    [...hud, this.scoreText, this.highScoreText, ...this.lifeIcons, this.distText, this.pauseButton].forEach((o) =>
+      o.setDepth(DEPTH.HUD),
+    );
+    this.comboGraphics.setDepth(DEPTH.HUD + 1);
+    this.messageText.setDepth(DEPTH.HUD + 2);
 
     this.updateHud();
   }
@@ -569,7 +469,7 @@ class GameScene extends Phaser.Scene {
   }
 
   createPauseOverlay() {
-    this.pauseOverlay = this.add.container(0, 0).setDepth(100).setVisible(false);
+    this.pauseOverlay = this.add.container(0, 0).setDepth(DEPTH.OVERLAY).setVisible(false);
     const bg = this.add.rectangle(CENTER_X, FIELD_HEIGHT / 2, FIELD_WIDTH, FIELD_HEIGHT, 0x000000, 0.6);
     const label = this.add
       .text(CENTER_X, FIELD_HEIGHT / 2, 'PAUSA\nToca para continuar', {
@@ -589,14 +489,9 @@ class GameScene extends Phaser.Scene {
     this.sfx.tap();
     this.paused = !this.paused;
     this.pauseOverlay.setVisible(this.paused);
-    if (this.paused) {
-      this.matter.world.pause();
-    } else {
-      this.matter.world.resume();
-    }
   }
 
-  // ---------- Input ----------
+  // ---------- Gesto ----------
 
   createInput() {
     this.input.on('pointerdown', this.onPointerDown, this);
@@ -609,44 +504,35 @@ class GameScene extends Phaser.Scene {
     if (!this.canShoot || this.paused) return;
     this.dragging = true;
     this.dragStart = { x: pointer.x, y: pointer.y };
-    this.dragPoints = [{ x: pointer.x, y: pointer.y, t: performance.now() }];
+    this.dragPoints = [{ x: pointer.x, y: pointer.y, t: eventTime(pointer) }];
   }
 
   onPointerMove(pointer) {
     if (!this.dragging) return;
 
     const last = this.dragPoints[this.dragPoints.length - 1];
-    if (Phaser.Math.Distance.Between(last.x, last.y, pointer.x, pointer.y) >= MIN_POINT_SPACING) {
-      this.dragPoints.push({ x: pointer.x, y: pointer.y, t: performance.now() });
+    if (Phaser.Math.Distance.Between(last.x, last.y, pointer.x, pointer.y) >= SHOT.MIN_POINT_SPACING) {
+      this.dragPoints.push({ x: pointer.x, y: pointer.y, t: eventTime(pointer) });
     }
 
-    const dx = pointer.x - this.dragStart.x;
-    const dy = this.dragStart.y - pointer.y;
-    const power = Phaser.Math.Clamp(dy / MAX_DRAG, 0, 1);
+    const up = this.dragStart.y - pointer.y;
     const curveNorm = this.computeCurveNorm(this.dragPoints);
+    const ballOnScreen = this.camera3d.project(this.ball.x, this.ball.y, this.ball.z);
 
     this.aimGraphics.clear();
-    if (dy > 10) {
-      const ready = dy >= MIN_DRAG;
+    if (up > 10 && ballOnScreen) {
+      const ready = up >= SHOT.MIN_DRAG;
       // Amarillo = tiro recto, celeste/naranja = curva hacia un lado u otro.
       const curveColor = curveNorm > 0.08 ? 0x4fc3f7 : curveNorm < -0.08 ? 0xff8a65 : 0xffe066;
       const color = ready ? curveColor : 0x888888;
 
       this.aimGraphics.lineStyle(4, color, 0.9);
       this.aimGraphics.beginPath();
-      this.aimGraphics.moveTo(this.ballSprite.x, this.ballSprite.y);
+      this.aimGraphics.moveTo(ballOnScreen.x, ballOnScreen.y);
       for (const p of this.dragPoints) {
-        const px = p.x - this.dragStart.x;
-        const py = this.dragStart.y - p.y;
-        this.aimGraphics.lineTo(this.ballSprite.x + px * 0.6, this.ballSprite.y - py * 0.6);
+        this.aimGraphics.lineTo(ballOnScreen.x + (p.x - this.dragStart.x), ballOnScreen.y + (p.y - this.dragStart.y));
       }
       this.aimGraphics.strokePath();
-
-      const tip = this.dragPoints[this.dragPoints.length - 1];
-      const tpx = tip.x - this.dragStart.x;
-      const tpy = this.dragStart.y - tip.y;
-      this.aimGraphics.fillStyle(color, 0.9);
-      this.aimGraphics.fillCircle(this.ballSprite.x + tpx * 0.6, this.ballSprite.y - tpy * 0.6, 4 + power * 6);
     }
   }
 
@@ -655,20 +541,51 @@ class GameScene extends Phaser.Scene {
     this.dragging = false;
     this.aimGraphics.clear();
 
-    const dx = pointer.x - this.dragStart.x;
-    const dy = this.dragStart.y - pointer.y;
-    const curveNorm = this.computeCurveNorm(this.dragPoints);
-    const flickSpeed = this.computeFlickSpeed(this.dragPoints);
+    const points = this.dragPoints;
     this.dragPoints = [];
+    const end = { x: pointer.x, y: pointer.y };
+    const up = this.dragStart.y - end.y;
+    if (up < SHOT.MIN_DRAG) return;
 
-    if (dy < MIN_DRAG) return;
+    const length = Phaser.Math.Distance.Between(this.dragStart.x, this.dragStart.y, end.x, end.y);
+    const lengthNorm = Phaser.Math.Clamp((length - SHOT.MIN_DRAG) / (SHOT.MAX_DRAG - SHOT.MIN_DRAG), 0, 1);
+    const flickNorm = Phaser.Math.Clamp(
+      (this.computeFlickSpeed(points) - SHOT.FLICK_SLOW) / (SHOT.FLICK_FAST - SHOT.FLICK_SLOW),
+      0,
+      1,
+    );
+    const power = Phaser.Math.Clamp(lengthNorm * 0.3 + flickNorm * 0.7, 0, 1);
+    const aim = this.aimFromSwipe(this.dragStart, end);
 
-    this.shoot(dx, dy, curveNorm, flickSpeed);
+    this.shoot({
+      speed: Phaser.Math.Linear(SHOT.SPEED_MIN, SHOT.SPEED_MAX, power),
+      aimX: aim.x,
+      aimY: aim.y,
+      curl: this.computeCurveNorm(points) * SHOT.MAX_CURL,
+    });
+  }
+
+  // El dedo apunta: la direccion del trazo, prolongada desde la pelota hasta
+  // la linea de gol en pantalla, da a que lado va; el punto donde se suelta
+  // el dedo, sobre el arco, da a que altura cruza (si se suelta antes de
+  // llegar al arco, va baja; si se suelta por encima del travesaño, se va).
+  aimFromSwipe(start, end) {
+    const cam = this.camera3d;
+    const ballOnScreen = cam.project(this.ball.x, this.ball.y, this.ball.z);
+    const goalLineY = cam.project(0, 0, 0).y;
+    const dx = end.x - start.x;
+    const dy = end.y - start.y;
+    const t = (goalLineY - ballOnScreen.y) / dy;
+    const side = cam.screenToGoalPlane(ballOnScreen.x + dx * t, goalLineY).x;
+    const height = cam.screenToGoalPlane(end.x, end.y).y;
+    return {
+      x: Phaser.Math.Clamp(side, -SHOT.AIM_MAX_SIDE, SHOT.AIM_MAX_SIDE),
+      y: Phaser.Math.Clamp(height, SHOT.AIM_MIN_HEIGHT, SHOT.AIM_MAX_HEIGHT),
+    };
   }
 
   // Velocidad del tramo final del gesto (los ultimos FLICK_WINDOW_MS antes
-  // de soltar), en px/ms. Un "flickazo" corto y rapido debe pesar tanto como
-  // un arrastre largo y lento: la potencia del tiro combina ambas cosas.
+  // de soltar), en px/ms.
   computeFlickSpeed(points) {
     if (!points || points.length < 2) return 0;
 
@@ -676,7 +593,7 @@ class GameScene extends Phaser.Scene {
     let ref = points[0];
     for (let i = points.length - 1; i >= 0; i--) {
       ref = points[i];
-      if (last.t - points[i].t >= FLICK_WINDOW_MS) break;
+      if (last.t - points[i].t >= SHOT.FLICK_WINDOW_MS) break;
     }
 
     const dt = last.t - ref.t;
@@ -713,117 +630,47 @@ class GameScene extends Phaser.Scene {
     const dot = dir1x * dir2x + dir1y * dir2y;
     const turnAngle = Math.atan2(cross, dot);
 
-    return Phaser.Math.Clamp(turnAngle / CURVE_ANGLE_REF, -1, 1);
+    return Phaser.Math.Clamp(turnAngle / SHOT.CURVE_ANGLE_REF, -1, 1);
   }
 
-  shoot(dx, dy, curveNorm = 0, flickSpeed = 0) {
-    const distanceNorm = Phaser.Math.Clamp((dy - MIN_DRAG) / (MAX_DRAG - MIN_DRAG), 0, 1);
-    const flickNorm = Phaser.Math.Clamp(flickSpeed / FLICK_SPEED_REF, 0, 1);
-    // Un flickazo corto y rapido pega tan fuerte como un arrastre largo y
-    // lento: se promedian, no se exige llegar a MAX_DRAG para tener potencia.
-    const powerNorm = Phaser.Math.Clamp(distanceNorm * 0.55 + flickNorm * 0.45, 0, 1);
-    const speed = Phaser.Math.Linear(MIN_SPEED, MAX_SPEED, powerNorm);
-    const clampedDx = Phaser.Math.Clamp(dx, -MAX_DX, MAX_DX);
-    const angle = (clampedDx / MAX_DX) * MAX_ANGLE_RAD;
+  // ---------- Tiro ----------
 
-    const vx = Math.sin(angle) * speed;
-    const vy = -Math.cos(angle) * speed;
+  // aimX/aimY: punto del plano de la linea de gol (m) por donde cruzaria sin
+  // efecto. La elevacion se calcula para pasar por ahi: un toque suave sale
+  // mas levantado (y puede pasar por encima de la barrera), un remate fuerte
+  // sale mas tendido.
+  shoot({ speed, aimX, aimY, curl }) {
+    const b = this.ball;
+    const yaw = Math.atan2(aimX - b.x, b.z);
+    const pitch = solveLaunchPitch(b.x, b.z, speed, yaw, aimY);
+    launchBall(b, speed, yaw, pitch, curl);
 
-    MatterBody.setVelocity(this.ballBody, { x: vx, y: vy });
-
-    this.curveAccel = curveNorm * CURVE_STRENGTH;
-    // Un remate suave (poca potencia) se levanta en globo; uno firme sale
-    // raso. Por encima de LOFT_POWER_THRESHOLD de potencia no hay globo.
-    const loftNorm = Phaser.Math.Clamp(1 - powerNorm / LOFT_POWER_THRESHOLD, 0, 1);
-    this.loftPeakHeight = loftNorm * MAX_LOFT_HEIGHT;
-    this.ballHeight = 0;
-    this.shotInFlight = true;
+    this.ballMoving = true;
     this.shotResolved = false;
+    this.shotTime = 0;
     this.canShoot = false;
 
     this.sfx.kick();
     vibrate(15);
   }
 
-  // ---------- Resolucion de disparo ----------
-
-  handleCollision(event) {
-    if (this.shotResolved || !this.shotInFlight) return;
-
-    for (const pair of event.pairs) {
-      const labels = [pair.bodyA.label, pair.bodyB.label];
-      if (labels.includes('ball') && labels.includes('goalSensor')) {
-        // Si el globo todavia va por arriba del travesano al cruzar la
-        // linea, no es gol aunque haya pasado el hueco.
-        this.resolveShot(this.ballHeight > GOAL_CROSSBAR_HEIGHT ? 'crossbar' : 'goal');
-        return;
-      }
-      if (labels.includes('ball') && labels.includes('keeper')) {
-        // Por encima de la altura de reaccion del arquero, el globo pasa de
-        // largo: no se resuelve aca, el tiro sigue en vuelo.
-        if (this.ballHeight <= WALL_REACH_HEIGHT) {
-          this.resolveShot('saved');
-          return;
-        }
-      }
-      if (labels.includes('ball') && labels.includes('wallDefender')) {
-        if (this.ballHeight <= WALL_REACH_HEIGHT) {
-          this.resolveShot('blocked');
-          return;
-        }
-      }
-      if (labels.includes('ball') && labels.includes('backWall')) {
-        this.resolveShot('wide');
-        return;
-      }
-      if (labels.includes('ball') && labels.includes('sideWall')) {
-        this.resolveShot('wide');
-        return;
-      }
-      if (labels.includes('ball') && labels.includes('post')) {
-        // El palo tiene la misma altura que el travesano: si el globo ya
-        // esta por encima de eso, tambien pasa de largo el palo.
-        if (this.ballHeight <= GOAL_CROSSBAR_HEIGHT) {
-          this.resolveShot('wide');
-          return;
-        }
+  handleBallEvents(events) {
+    for (const e of events) {
+      if (e.type === 'woodwork' && e.speed > 2) this.sfx.kick();
+      if (this.shotResolved) continue;
+      if (e.type === 'body') {
+        this.resolveShot(e.id === 'keeper' ? 'saved' : 'blocked');
+      } else if (e.type === 'line') {
+        if (Math.abs(e.x) < PITCH.GOAL_HALF_WIDTH && e.y < PITCH.CROSSBAR) this.resolveShot('goal');
+        else if (Math.abs(e.x) < PITCH.GOAL_HALF_WIDTH) this.resolveShot('crossbar');
+        else this.resolveShot('wide');
       }
     }
-  }
-
-  // Antes esto apagaba la velocidad en seco (this.ballBody queda congelado
-  // en el aire o en el piso apenas se resuelve el tiro). Ahora, segun el
-  // resultado, la pelota sigue con algo de fisica real: rebota para atras
-  // si la ataja el arquero/un defensor, se frena de a poco contra la red si
-  // es gol, o se frena rodando si se va afuera. La fisica del motor
-  // (friccion, gravedad de altura en el update()) hace el resto.
-  applyPostShotReaction(outcome) {
-    const v = this.ballBody.velocity;
-
-    if (outcome === 'saved' || outcome === 'blocked') {
-      // Rechace: se aleja del arco (se invierte el avance) con menos fuerza
-      // y un poco de desvio lateral al azar, como una tapada real.
-      const sideKick = (Math.random() - 0.5) * 4;
-      MatterBody.setVelocity(this.ballBody, { x: v.x * 0.4 + sideKick, y: -v.y * 0.45 });
-    } else if (outcome === 'goal') {
-      // Sigue un poco hacia la red (cuerpo solido, con restitucion baja) y
-      // se frena ahi en vez de parar en seco a mitad de camino.
-      MatterBody.setVelocity(this.ballBody, { x: v.x * 0.3, y: v.y * 0.3 });
-    } else {
-      // Afuera / por arriba / corto: se frena bastante y rueda/cae por su
-      // cuenta en vez de clavarse.
-      MatterBody.setVelocity(this.ballBody, { x: v.x * 0.35, y: v.y * 0.35 });
-    }
-
-    this.ballFallVelocity = 0;
   }
 
   resolveShot(outcome) {
     if (this.shotResolved) return;
     this.shotResolved = true;
-    this.shotInFlight = false;
-    this.curveAccel = 0;
-    this.applyPostShotReaction(outcome);
 
     let comboTriggered = false;
 
@@ -834,7 +681,6 @@ class GameScene extends Phaser.Scene {
         this.highScore = this.score;
         localStorage.setItem(HIGH_SCORE_KEY, String(this.highScore));
       }
-      this.difficulty = getDifficulty(this.score);
 
       if (this.streak > 0 && this.streak % 3 === 0) {
         comboTriggered = true;
@@ -862,22 +708,22 @@ class GameScene extends Phaser.Scene {
     }
 
     this.updateHud();
-    this.applyDifficultyVisuals(false);
-    this.refreshWall();
-
-    this.time.delayedCall(comboTriggered ? 1500 : 900, () => this.afterShot());
+    // La pelota sigue con su fisica (rebota en el arquero, cae en la red...)
+    // hasta que se prepara el siguiente tiro.
+    this.time.delayedCall(comboTriggered ? COMBO_RESET_DELAY_MS : RESET_DELAY_MS, () => this.afterShot());
   }
 
   showMessage(text, color) {
     this.messageText.setText(text);
     this.messageText.setColor(color);
+    this.messageText.setAlign('center');
     this.messageText.setAlpha(1);
     this.messageText.setScale(0.7);
     this.tweens.add({
       targets: this.messageText,
       scale: 1,
       alpha: { from: 1, to: 0 },
-      duration: 850,
+      duration: 1100,
       ease: 'Cubic.Out',
     });
   }
@@ -903,7 +749,7 @@ class GameScene extends Phaser.Scene {
 
   showComboCelebration(streakCount) {
     const cx = CENTER_X;
-    const cy = HORIZON_Y + 60;
+    const cy = 400;
 
     // Se dibuja centrado en el origen local y se posiciona el objeto en
     // (cx, cy), para que el tween de escala haga "pop" desde su propio
@@ -927,7 +773,7 @@ class GameScene extends Phaser.Scene {
     this.tweens.add({
       targets: [this.comboGraphics, this.messageText],
       alpha: { from: 1, to: 0 },
-      delay: 750,
+      delay: 900,
       duration: 500,
       ease: 'Cubic.Out',
       onComplete: () => this.comboGraphics.clear(),
@@ -935,14 +781,6 @@ class GameScene extends Phaser.Scene {
   }
 
   afterShot() {
-    MatterBody.setPosition(this.ballBody, { x: BALL_LOGICAL_START.x, y: BALL_LOGICAL_START.y });
-    MatterBody.setVelocity(this.ballBody, { x: 0, y: 0 });
-    this.ballHeight = 0;
-    this.loftPeakHeight = 0;
-    this.ballFallVelocity = 0;
-    this.ballRotation = 0;
-    this.syncBallVisual();
-
     if (this.lives <= 0) {
       this.scene.start('ResultScene', {
         score: this.score,
@@ -952,6 +790,12 @@ class GameScene extends Phaser.Scene {
       return;
     }
 
+    const next = getDifficulty(this.score);
+    const distanceChanged = next.distance !== this.difficulty.distance || next.wallActive !== this.difficulty.wallActive;
+    this.difficulty = next;
+    if (distanceChanged) this.setupDistance();
+    this.updateHud();
+    this.placeBallForShot();
     this.canShoot = true;
   }
 
@@ -959,43 +803,27 @@ class GameScene extends Phaser.Scene {
 
   update(time, delta) {
     if (this.paused) return;
+    const dt = Math.min(delta, 50) / 1000;
 
     this.crowd.tilePositionX += 0.03 * delta;
+    this.updateKeeper(dt);
 
-    this.updateKeeperPatrol(delta);
+    if (this.ballMoving) {
+      this.shotTime += dt;
+      this.handleBallEvents(stepBall(this.ball, dt, this.bodies()));
 
-    if (this.shotInFlight) {
-      const v = this.ballBody.velocity;
-      if (Math.abs(this.curveAccel) > 0.01) {
-        MatterBody.setVelocity(this.ballBody, {
-          x: v.x + this.curveAccel * (delta / 1000),
-          y: v.y,
-        });
-        this.curveAccel *= Math.pow(CURVE_DECAY, delta / (1000 / 60));
+      const b = this.ball;
+      const speed = ballSpeed(b);
+      if (!this.shotResolved) {
+        const resting = speed < SHOT.STOPPED_SPEED && b.y <= PITCH.BALL_RADIUS + 0.01;
+        if (resting || this.shotTime > SHOT.TIMEOUT) this.resolveShot('stopped');
       }
 
-      const depthProgress =
-        (BALL_LOGICAL_START.y - this.ballBody.position.y) / (BALL_LOGICAL_START.y - GOAL_LOGICAL_Y);
-      this.ballHeight = this.loftPeakHeight * heightShape(depthProgress);
-
-      const speed = Math.hypot(v.x, v.y);
-      if (speed < STOP_SPEED_THRESHOLD) {
-        this.resolveShot('stopped');
-      }
-    } else if (this.ballHeight > 0) {
-      // Tiro ya resuelto pero la pelota seguia en el aire: la dejamos caer
-      // en vez de quedar flotando congelada hasta el reset.
-      this.ballFallVelocity -= POST_SHOT_GRAVITY * (delta / 1000);
-      this.ballHeight = Math.max(0, this.ballHeight + this.ballFallVelocity * (delta / 1000));
+      // Gira con la velocidad real; al volver hacia la cancha (una tapada)
+      // gira al reves.
+      const spinDir = (b.curl < 0 ? -1 : 1) * (b.vz <= 0 ? 1 : -1);
+      this.ballRotation += spinDir * speed * 0.9 * dt;
     }
-
-    // Gira en base a la velocidad real del momento: rapido mientras vuela,
-    // se frena junto con ella, y gira al reves si rebota hacia atras (una
-    // tapada). Sale de la misma velocidad que ya tiene el motor de fisica,
-    // no es una animacion aparte.
-    const ballV = this.ballBody.velocity;
-    const ballSpeed = Math.hypot(ballV.x, ballV.y);
-    this.ballRotation += Math.sign(-ballV.y) * ballSpeed * BALL_ROTATION_SPEED * (delta / 1000);
 
     this.syncBallVisual();
   }
