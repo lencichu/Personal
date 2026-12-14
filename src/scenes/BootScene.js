@@ -15,6 +15,7 @@ class BootScene extends Phaser.Scene {
   }
 
   create() {
+    Leaderboard.connect(); // la tabla compartida, si el sitio la ofrece
     this.generatePlaceholderTextures();
     this.registry.set('sfx', new SoundManager());
     this.registry.set('selectedCharacter', CHARACTERS[DEFAULT_CHARACTER_INDEX]);

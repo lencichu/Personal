@@ -58,7 +58,19 @@ class ResultScene extends Phaser.Scene {
 
     this.tableTop = 215;
     this.tableObjects = [];
-    this.drawTable(null);
+    this.highlight = null;
+    const stop = Leaderboard.subscribe((rows) => {
+      this.rows = rows;
+      this.drawTable();
+    });
+    this.events.once('shutdown', stop);
+    this.whereText = this.add
+      .text(width / 2, this.tableTop + 36 + 6 + Leaderboard.SIZE * 38 + 14, '', {
+        fontFamily: 'Arial, sans-serif',
+        fontSize: '14px',
+        color: '#9fcfaa',
+      })
+      .setOrigin(0.5);
 
     const playButton = this.add
       .text(width / 2 - 95, height - 62, 'JUGAR DE NUEVO', {
@@ -190,13 +202,21 @@ class ResultScene extends Phaser.Scene {
     const typed = this.nameInput ? this.nameInput.value : '';
     this.entry.name = Leaderboard.cleanName(typed) || Leaderboard.lastName() || 'JUGADOR';
     this.saved = true;
-    Leaderboard.add(this.entry);
-    this.drawTable(this.entry);
+    this.highlight = this.entry;
+    this.drawTable();
+    return Leaderboard.add(this.entry).then((where) => {
+      if (!this.scene.isActive()) return;
+      this.whereText.setText(
+        where === 'shared' ? 'Guardado en la clasificación de todos' : 'Guardado solo en este dispositivo'
+      );
+      this.drawTable();
+    });
   }
 
   // Tabla del top 10; la fila de esta partida (una vez guardada) va resaltada.
   // Mientras no se guarda, se muestra en su puesto como "TU NOMBRE".
-  drawTable(highlight) {
+  drawTable() {
+    const highlight = this.highlight;
     const { width } = this.scale;
     this.tableObjects.forEach((o) => o.destroy());
     const objs = [];
@@ -210,18 +230,21 @@ class ResultScene extends Phaser.Scene {
     const right = width - 24;
 
     add(this.add.rectangle(width / 2, top, right - left, 36, 0x000000, 0.4).setOrigin(0.5, 0));
-    add(this.add.text(width / 2, top + 18, 'CLASIFICACIÓN', {
+    add(this.add.text(width / 2, top + 18, Leaderboard.isShared() ? 'CLASIFICACIÓN DE TODOS' : 'CLASIFICACIÓN', {
       fontFamily: 'Arial, sans-serif',
       fontSize: '20px',
       fontStyle: 'bold',
       color: '#ffe066',
     }).setOrigin(0.5));
 
-    let rows = Leaderboard.load();
+    // Mientras no se guarda, la partida sale en su puesto como "TU NOMBRE";
+    // ya guardada, se mezcla por si la tabla aun no la ha recibido.
+    let rows = this.rows || [];
     let pending = null;
-    if (!highlight && this.qualifies) {
-      pending = { ...this.entry, name: 'TU NOMBRE', pending: true };
-      rows = Leaderboard.sorted([...rows, pending]).slice(0, Leaderboard.SIZE);
+    if (!highlight && this.qualifies) pending = { ...this.entry, name: 'TU NOMBRE', pending: true };
+    const own = pending || highlight;
+    if (own && !rows.some((r) => r.date === own.date && r.score === own.score)) {
+      rows = Leaderboard.sorted([...rows, own]).slice(0, Leaderboard.SIZE);
     }
     const label = { fontFamily: 'Arial, sans-serif', fontSize: '18px', fontStyle: 'bold', color: '#ffffff' };
     const medal = [0xffd23f, 0xcfd8dc, 0xd08a4a];
@@ -515,46 +538,3 @@ function makeTrophyTexture(scene) {
   ctx.stroke();
   tex.refresh();
 }
-
-// Clasificacion de 1 jugador guardada en este dispositivo (localStorage).
-const Leaderboard = {
-  KEY: 'enzoFutbolTotal_leaderboard',
-  NAME_KEY: 'enzoFutbolTotal_lastName',
-  SIZE: 10,
-  load() {
-    try {
-      const rows = JSON.parse(localStorage.getItem(this.KEY) || '[]');
-      return Array.isArray(rows) ? this.sorted(rows).slice(0, this.SIZE) : [];
-    } catch (e) {
-      return [];
-    }
-  },
-  // Mas puntos primero; a igualdad, mas goles y luego el mas antiguo.
-  sorted(rows) {
-    return [...rows].sort((a, b) => b.score - a.score || b.goals - a.goals || a.date - b.date);
-  },
-  qualifies(score) {
-    if (score <= 0) return false;
-    const rows = this.load();
-    return rows.length < this.SIZE || score > rows[rows.length - 1].score;
-  },
-  add(entry) {
-    const rows = this.sorted([...this.load(), entry]).slice(0, this.SIZE);
-    try {
-      localStorage.setItem(this.KEY, JSON.stringify(rows));
-      localStorage.setItem(this.NAME_KEY, entry.name);
-    } catch (e) {
-      // Sin almacenamiento (modo privado): la tabla vale solo para esta vez.
-    }
-  },
-  cleanName(name) {
-    return String(name || '').trim().replace(/\s+/g, ' ').toUpperCase().slice(0, 12);
-  },
-  lastName() {
-    try {
-      return localStorage.getItem(this.NAME_KEY) || '';
-    } catch (e) {
-      return '';
-    }
-  },
-};
