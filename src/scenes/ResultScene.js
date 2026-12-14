@@ -13,7 +13,7 @@ class ResultScene extends Phaser.Scene {
       this.createDuelResult(this.result.duel);
       return;
     }
-    const { score, highScore, isNewRecord } = this.result;
+    const { score, goals, highScore, isNewRecord } = this.result;
 
     this.add.rectangle(width / 2, height / 2, width, height, 0x0d3d15);
 
@@ -33,7 +33,7 @@ class ResultScene extends Phaser.Scene {
       .setOrigin(0.5);
 
     this.add
-      .text(width / 2, height * 0.36, `Goles marcados: ${score}`, {
+      .text(width / 2, height * 0.36, `Puntos: ${score}  (${goals || 0} goles)`, {
         fontFamily: 'Arial, sans-serif',
         fontSize: '24px',
         color: '#ffffff',

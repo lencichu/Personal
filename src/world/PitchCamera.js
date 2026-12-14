@@ -11,12 +11,21 @@ const CAMERA = {
   NEAR: 0.2,
 };
 
+// La camara va detras de la pelota mirando al centro del arco: si la pelota
+// esta corrida a un costado (tiro libre), la camara gira (yaw) con ella.
 class PitchCamera {
-  constructor(ballDistance, screenWidth) {
+  constructor(ballZ, screenWidth, ballX = 0) {
     this.cx = screenWidth / 2;
     this.cy = CAMERA.CENTER_Y;
     this.focal = CAMERA.FOCAL;
-    this.pos = { x: 0, y: CAMERA.HEIGHT, z: ballDistance + CAMERA.BACK };
+    const yaw = Math.atan2(ballX, ballZ);
+    this.yawSin = Math.sin(yaw);
+    this.yawCos = Math.cos(yaw);
+    this.pos = {
+      x: ballX + this.yawSin * CAMERA.BACK,
+      y: CAMERA.HEIGHT,
+      z: ballZ + this.yawCos * CAMERA.BACK,
+    };
     this.sin = Math.sin(CAMERA.TILT);
     this.cos = Math.cos(CAMERA.TILT);
   }
@@ -25,7 +34,9 @@ class PitchCamera {
     const vx = x - this.pos.x;
     const vy = y - this.pos.y;
     const vz = z - this.pos.z;
-    return { right: vx, up: vy * this.cos - vz * this.sin, depth: -vy * this.sin - vz * this.cos };
+    const right = vx * this.yawCos - vz * this.yawSin;
+    const ahead = -vx * this.yawSin - vz * this.yawCos; // horizontal, hacia donde mira
+    return { right, up: vy * this.cos + ahead * this.sin, depth: -vy * this.sin + ahead * this.cos };
   }
 
   // scale: pixeles por metro a esa distancia. null si el punto queda detras de la camara.
@@ -67,7 +78,13 @@ class PitchCamera {
   screenToGoalPlane(sx, sy) {
     const r = (sx - this.cx) / this.focal;
     const u = -(sy - this.cy) / this.focal;
-    const dir = { x: r, y: u * this.cos - this.sin, z: -u * this.sin - this.cos };
+    const up = u * this.cos - this.sin;
+    const ahead = u * this.sin + this.cos;
+    const dir = {
+      x: r * this.yawCos - ahead * this.yawSin,
+      y: up,
+      z: -r * this.yawSin - ahead * this.yawCos,
+    };
     const t = -this.pos.z / dir.z;
     return { x: this.pos.x + dir.x * t, y: this.pos.y + dir.y * t };
   }

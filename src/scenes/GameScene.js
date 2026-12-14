@@ -19,7 +19,9 @@ const KEEPER = {
 };
 
 const WALL = {
-  XS: [-0.9, 0.9],
+  MAX: 4,
+  SPACING: 0.6, // m entre defensores
+  AIM_X: 1.6, // la barrera se arma sobre la linea pelota -> este punto del lado del palo cercano
   HALF_WIDTH: 0.3,
   HALF_DEPTH: 0.2,
   HEIGHT: 1.85,
@@ -46,11 +48,16 @@ const SHOT = {
   MIN_POINT_SPACING: 4,
   TIMEOUT: 5, // s: si nada lo resolvio antes, el tiro quedo corto
   STOPPED_SPEED: 0.4,
+  CURL_BONUS: 12, // giro desde el que el gol cuenta como "con efecto"
 };
+
+// Puntos extra del modo 1 jugador: +1 por escuadra y +1 por gol con efecto.
+const TOP_CORNER = { MIN_X: 2.6, MIN_Y: 1.6 };
 
 const RESET_DELAY_MS = 1500;
 const COMBO_RESET_DELAY_MS = 2000;
 const START_LIVES = 3;
+const MAX_LIVES = 5; // cada 3 goles seguidos se recupera una vida, hasta 5
 const HIGH_SCORE_KEY = 'flickKickFamily_highScore';
 
 // Orden de dibujo: lo mas cercano a la camara (z mayor) va arriba.
@@ -91,11 +98,13 @@ function duelDifficulty(round) {
   return {
     tier: 1,
     distance: 11,
+    maxSide: 0,
     keeperMoves: false,
     keeperPatrolSpeed: 0,
-    keeperDives: true,
+    diveChance: 1,
     diveSpeed: Math.min(7.5, 5.5 + round * 0.3), // m/s
     wallActive: false,
+    wallSize: 0,
   };
 }
 
@@ -133,11 +142,12 @@ class GameScene extends Phaser.Scene {
   }
 
   init() {
-    this.score = 0;
+    this.score = 0; // puntos (con los extra)
+    this.goals = 0; // goles: marcan el nivel
     this.lives = START_LIVES;
     this.streak = 0;
     this.highScore = parseInt(localStorage.getItem(HIGH_SCORE_KEY) || '0', 10);
-    this.difficulty = getDifficulty(this.score);
+    this.difficulty = getDifficulty(0);
 
     this.ballMoving = false;
     this.shotResolved = false;
@@ -166,14 +176,16 @@ class GameScene extends Phaser.Scene {
       ? this.duel.players[0]
       : this.registry.get('selectedCharacter') || CHARACTERS[DEFAULT_CHARACTER_INDEX];
     this.stadium = new Stadium(this, character, DEPTH.BACKDROP);
-    this.backdrop = this.add.graphics().setDepth(DEPTH.BACKDROP + 1);
-    this.pitchLines = this.add.graphics().setDepth(DEPTH.BACKDROP + 2);
+    // Cesped y lineas van debajo del estadio: con la camara girada (tiro libre
+    // desde un costado) lo que quede detras de la tribuna no se ve.
+    this.backdrop = this.add.graphics().setDepth(DEPTH.BACKDROP - 2);
+    this.pitchLines = this.add.graphics().setDepth(DEPTH.BACKDROP - 1);
     this.netGraphics = this.add.graphics().setDepth(depthForZ(-PITCH.NET_DEPTH));
     this.frameGraphics = this.add.graphics().setDepth(depthForZ(0));
 
     const keeperKey = this.duel ? keeperTexture(this.duel.players[1]) : 'keeper_photo';
     this.keeperSprite = this.add.image(0, 0, keeperKey).setOrigin(0.5, KEEPER.FEET_ORIGIN_Y);
-    this.wallSprites = WALL.XS.map(() =>
+    this.wallSprites = Array.from({ length: WALL.MAX }, () =>
       this.add.image(0, 0, 'defender_placeholder').setOrigin(0.5, 1).setTint(WALL.TINT).setVisible(false),
     );
 
@@ -181,7 +193,6 @@ class GameScene extends Phaser.Scene {
     this.ballShadow = this.add.ellipse(0, 0, 100, 30, 0x000000, 0.35);
     this.ballSprite = this.add.image(0, 0, 'ball');
 
-    this.setupDistance();
     this.placeBallForShot();
 
     this.createHud();
@@ -189,17 +200,7 @@ class GameScene extends Phaser.Scene {
     this.createInput();
   }
 
-  // ---------- Cancha (depende de la distancia del tiro) ----------
-
-  setupDistance() {
-    this.distance = this.difficulty.distance;
-    this.camera3d = new PitchCamera(this.distance, FIELD_WIDTH);
-    this.wallZ = this.distance - PITCH.WALL_DISTANCE;
-    this.wallOn = this.difficulty.wallActive && this.wallZ > 1.5;
-    this.drawBackdrop();
-    this.drawGoal();
-    this.wallSprites.forEach((sprite) => sprite.setVisible(this.wallOn));
-  }
+  // ---------- Cancha (depende de donde esta la pelota) ----------
 
   drawBackdrop() {
     const cam = this.camera3d;
@@ -207,7 +208,9 @@ class GameScene extends Phaser.Scene {
     g.clear();
 
     // Estadio (tribunas, hinchada, valla) en src/world/Stadium.js.
-    const standBottom = this.stadium.layout(cam, FIELD_WIDTH);
+    // La tribuna se dibuja de frente a la camara (como un telon de fondo), a la
+    // misma distancia que si el tiro fuera desde el centro.
+    const standBottom = this.stadium.layout(new PitchCamera(this.distance, FIELD_WIDTH), FIELD_WIDTH);
     const STAND_Z = STADIUM.Z;
 
     // Cesped con franjas de corte cada 4 m: dan la sensacion de profundidad.
@@ -312,18 +315,24 @@ class GameScene extends Phaser.Scene {
   // ---------- Arquero y barrera ----------
 
   diveProgress() {
-    return this.dive && this.dive.dir ? Math.min(1, Math.abs(this.keeperX) / DIVE.REACH) : 0;
+    return this.dive && this.dive.dir ? Math.min(1, Math.abs(this.keeperX - this.dive.startX) / DIVE.REACH) : 0;
   }
 
   updateKeeper(dt) {
     if (this.dive && this.dive.dir) {
       this.dive.time += dt;
       if (this.dive.time > DIVE.DELAY) {
-        this.keeperX = Phaser.Math.Clamp(this.keeperX + this.dive.dir * this.difficulty.diveSpeed * dt, -DIVE.REACH, DIVE.REACH);
+        const { startX } = this.dive;
+        const limit = PITCH.GOAL_HALF_WIDTH - KEEPER.HALF_WIDTH;
+        this.keeperX = Phaser.Math.Clamp(
+          this.keeperX + this.dive.dir * this.difficulty.diveSpeed * dt,
+          Math.max(-limit, startX - DIVE.REACH),
+          Math.min(limit, startX + DIVE.REACH),
+        );
       }
     }
     this.keeperSprite.setAngle(this.dive ? this.dive.dir * DIVE.ANGLE * this.diveProgress() : 0);
-    if (this.difficulty.keeperMoves) {
+    if (this.keeperMode === 'patrol') {
       const limit = PITCH.GOAL_HALF_WIDTH - KEEPER.HALF_WIDTH;
       this.keeperX += this.keeperDirection * this.difficulty.keeperPatrolSpeed * dt;
       if (this.keeperX > limit) {
@@ -341,15 +350,16 @@ class GameScene extends Phaser.Scene {
       .setDisplaySize((height * this.keeperSprite.width) / this.keeperSprite.height, height)
       .setDepth(depthForZ(KEEPER.Z));
 
-    if (this.wallOn) {
-      WALL.XS.forEach((x, i) => {
-        const p = this.camera3d.project(x, 0, this.wallZ);
-        this.wallSprites[i]
-          .setPosition(p.x, p.y)
-          .setDisplaySize(WALL.HALF_WIDTH * 2.4 * p.scale, WALL.HEIGHT * p.scale)
-          .setDepth(depthForZ(this.wallZ));
-      });
-    }
+    this.wallSprites.forEach((sprite, i) => {
+      const member = this.wallMembers[i];
+      const p = member && this.camera3d.project(member.x, 0, member.z);
+      sprite.setVisible(!!p);
+      if (!p) return;
+      sprite
+        .setPosition(p.x, p.y)
+        .setDisplaySize(WALL.HALF_WIDTH * 2.4 * p.scale, WALL.HEIGHT * p.scale)
+        .setDepth(depthForZ(member.z));
+    });
   }
 
   bodies() {
@@ -363,25 +373,61 @@ class GameScene extends Phaser.Scene {
         height: KEEPER.HEIGHT - DIVE.CROUCH * this.diveProgress(),
       },
     ];
-    if (this.wallOn) {
-      WALL.XS.forEach((x) =>
-        list.push({ id: 'wall', x, z: this.wallZ, halfWidth: WALL.HALF_WIDTH, halfDepth: WALL.HALF_DEPTH, height: WALL.HEIGHT }),
-      );
-    }
+    this.wallMembers.forEach(({ x, z }) =>
+      list.push({ id: 'wall', x, z, halfWidth: WALL.HALF_WIDTH, halfDepth: WALL.HALF_DEPTH, height: WALL.HEIGHT }),
+    );
     return list;
   }
 
   // ---------- Balon ----------
 
+  // Prepara el siguiente tiro: donde sale la pelota, la barrera, que va a
+  // hacer el arquero y la camara detras de la pelota mirando al arco.
   placeBallForShot() {
-    if (this.difficulty.keeperDives) {
-      this.keeperX = 0;
-      this.dive = null;
-    }
-    this.ball = createBall(0, this.distance);
+    const d = this.difficulty;
+    const side = d.maxSide > 0 ? Phaser.Math.FloatBetween(-d.maxSide, d.maxSide) : 0;
+    this.ball = createBall(side, d.distance);
+    this.distance = Math.hypot(side, d.distance);
+    this.camera3d = new PitchCamera(d.distance, FIELD_WIDTH, side);
+    this.setupWall();
+    this.setupKeeper();
+    this.drawBackdrop();
+    this.drawGoal();
     this.ballMoving = false;
     this.ballRotation = 0;
     this.syncBallVisual();
+    if (this.distText) this.updateHud();
+  }
+
+  // Barrera sobre la linea de la pelota al palo cercano, a 9,15 m.
+  setupWall() {
+    const d = this.difficulty;
+    const b = this.ball;
+    this.wallMembers = [];
+    this.wallSide = b.x > 0.5 ? 1 : b.x < -0.5 ? -1 : Math.random() < 0.5 ? -1 : 1;
+    if (!d.wallActive) return;
+    const dx = this.wallSide * WALL.AIM_X - b.x;
+    const dz = -b.z;
+    const len = Math.hypot(dx, dz);
+    const ux = dx / len;
+    const uz = dz / len;
+    const cx = b.x + ux * PITCH.WALL_DISTANCE;
+    const cz = b.z + uz * PITCH.WALL_DISTANCE;
+    if (cz < 1.5) return;
+    for (let i = 0; i < d.wallSize; i++) {
+      const offset = (i - (d.wallSize - 1) / 2) * WALL.SPACING;
+      this.wallMembers.push({ x: cx - uz * offset, z: cz + ux * offset });
+    }
+  }
+
+  // Patrulla de palo a palo, o espera quieto y adivina un lado al patear.
+  // Con barrera se para del lado del palo lejano (el cercano lo tapa la barrera).
+  setupKeeper() {
+    const d = this.difficulty;
+    this.keeperMode = Math.random() < d.diveChance ? 'dive' : d.keeperMoves ? 'patrol' : 'still';
+    this.keeperX = this.wallMembers.length ? -this.wallSide * 0.8 : 0;
+    this.keeperDirection = Math.random() < 0.5 ? -1 : 1;
+    this.dive = null;
   }
 
   syncBallVisual() {
@@ -530,10 +576,10 @@ class GameScene extends Phaser.Scene {
         .setOrigin(1, 0),
     );
 
+    // De derecha a izquierda; se ven 3 casilleros, o mas si hay vidas extra.
     this.lifeIcons = [];
-    for (let i = 0; i < START_LIVES; i++) {
-      const icon = this.add.image(FIELD_WIDTH - 24 - i * 30, 44, 'ball').setScale(0.0875);
-      this.lifeIcons.unshift(icon);
+    for (let i = 0; i < MAX_LIVES; i++) {
+      this.lifeIcons.push(this.add.image(FIELD_WIDTH - 24 - i * 28, 44, 'ball').setScale(0.0875));
     }
 
     hud.push(this.scoreText, this.highScoreText, ...this.lifeIcons);
@@ -594,14 +640,17 @@ class GameScene extends Phaser.Scene {
   }
 
   updateHud() {
-    this.distText.setText(`DIST.\n${this.difficulty.distance} M`);
+    const dist = `${Math.round(this.distance)} M`;
+    this.distText.setText(this.duel ? `DIST.\n${dist}` : `NIVEL ${this.difficulty.tier + 1}\n${dist}`);
     if (this.duel) {
       this.updateDuelHud();
       return;
     }
     this.scoreText.setText(String(this.score));
     this.highScoreText.setText(String(this.highScore));
+    const slots = Math.max(START_LIVES, this.lives);
     this.lifeIcons.forEach((icon, i) => {
+      icon.setVisible(i < slots);
       const lost = i >= this.lives;
       icon.setTint(lost ? 0x666666 : 0xffffff);
       icon.setAlpha(lost ? 0.4 : 1);
@@ -732,12 +781,18 @@ class GameScene extends Phaser.Scene {
   // llegar al arco, va baja; si se suelta por encima del travesaño, se va).
   aimFromSwipe(start, end) {
     const cam = this.camera3d;
-    const ballOnScreen = cam.project(this.ball.x, this.ball.y, this.ball.z);
-    const goalLineY = cam.project(0, 0, 0).y;
+    const ball = cam.project(this.ball.x, this.ball.y, this.ball.z);
+    // Donde la direccion del gesto, saliendo de la pelota, corta la linea de
+    // gol en pantalla (con la camara girada la linea queda inclinada).
+    const a = cam.project(-SHOT.AIM_MAX_SIDE, 0, 0);
+    const c = cam.project(SHOT.AIM_MAX_SIDE, 0, 0);
     const dx = end.x - start.x;
     const dy = end.y - start.y;
-    const t = (goalLineY - ballOnScreen.y) / dy;
-    const side = cam.screenToGoalPlane(ballOnScreen.x + dx * t, goalLineY).x;
+    const ex = c.x - a.x;
+    const ey = c.y - a.y;
+    const den = dx * ey - dy * ex;
+    const s = den === 0 ? 0 : ((a.x - ball.x) * ey - (a.y - ball.y) * ex) / den;
+    const side = cam.screenToGoalPlane(ball.x + dx * s, ball.y + dy * s).x;
     const height = cam.screenToGoalPlane(end.x, end.y).y;
     return {
       x: Phaser.Math.Clamp(side, -SHOT.AIM_MAX_SIDE, SHOT.AIM_MAX_SIDE),
@@ -805,10 +860,12 @@ class GameScene extends Phaser.Scene {
     const yaw = Math.atan2(aimX - b.x, b.z);
     const pitch = solveLaunchPitch(b.x, b.z, speed, yaw, aimY);
     launchBall(b, speed, yaw, pitch, curl);
-    if (this.difficulty.keeperDives) {
+    this.shotCurl = curl;
+    this.lastLine = null;
+    if (this.keeperMode === 'dive') {
       const r = Math.random();
       const dir = r < DIVE.STAY_CHANCE ? 0 : r < (1 + DIVE.STAY_CHANCE) / 2 ? -1 : 1;
-      this.dive = { dir, time: 0 };
+      this.dive = { dir, time: 0, startX: this.keeperX };
     }
 
     this.ballMoving = true;
@@ -827,6 +884,7 @@ class GameScene extends Phaser.Scene {
       if (e.type === 'body') {
         this.resolveShot(e.id === 'keeper' ? 'saved' : 'blocked');
       } else if (e.type === 'line') {
+        this.lastLine = { x: e.x, y: e.y };
         if (Math.abs(e.x) < PITCH.GOAL_HALF_WIDTH && e.y < PITCH.CROSSBAR) this.resolveShot('goal');
         else if (Math.abs(e.x) < PITCH.GOAL_HALF_WIDTH) this.resolveShot('crossbar');
         else this.resolveShot('wide');
@@ -846,7 +904,13 @@ class GameScene extends Phaser.Scene {
 
     if (outcome === 'goal') {
       this.stadium.cheer();
-      this.score += 1;
+      const bonus = [];
+      const line = this.lastLine;
+      if (line && Math.abs(line.x) > TOP_CORNER.MIN_X && line.y > TOP_CORNER.MIN_Y) bonus.push('ESCUADRA');
+      if (Math.abs(this.shotCurl || 0) >= SHOT.CURL_BONUS) bonus.push('EFECTO');
+      const points = 1 + bonus.length;
+      this.goals += 1;
+      this.score += points;
       this.streak += 1;
       if (this.score > this.highScore) {
         this.highScore = this.score;
@@ -855,11 +919,13 @@ class GameScene extends Phaser.Scene {
 
       if (this.streak > 0 && this.streak % 3 === 0) {
         comboTriggered = true;
-        this.showComboCelebration(this.streak);
+        const extraLife = this.lives < MAX_LIVES;
+        if (extraLife) this.lives += 1;
+        this.showComboCelebration(this.streak, extraLife);
         this.sfx.combo();
         vibrate([40, 30, 60]);
       } else {
-        this.showMessage('¡GOL!', '#ffe066');
+        this.showMessage(bonus.length ? `¡GOL! +${points}\n${bonus.join(' + ')}` : '¡GOL!', '#ffe066');
         this.sfx.goal();
         vibrate([30, 40, 30]);
       }
@@ -910,7 +976,6 @@ class GameScene extends Phaser.Scene {
     this.difficulty = duelDifficulty(d.results[1].length);
     this.keeperSprite.setTexture(keeperTexture(d.players[1 - d.turn]));
     this.stadium.setTeam(d.players[d.turn]);
-    this.updateHud();
     this.placeBallForShot();
     this.showMessage(`TIRA\n${d.players[d.turn].name.toUpperCase()}`, '#ffffff');
     this.canShoot = true;
@@ -950,18 +1015,18 @@ class GameScene extends Phaser.Scene {
     graphics.fillPath();
   }
 
-  showComboCelebration(streakCount) {
+  showComboCelebration(streakCount, extraLife) {
     const cx = CENTER_X;
     const cy = 400;
 
     // Se dibuja centrado en el origen local y se posiciona el objeto en
     // (cx, cy), para que el tween de escala haga "pop" desde su propio
     // centro en vez de estirarse desde la esquina del mundo.
-    this.drawStarburst(this.comboGraphics, 0, 0, 10, 95, 60, 0xffce33);
+    this.drawStarburst(this.comboGraphics, 0, 0, 10, extraLife ? 115 : 95, extraLife ? 80 : 60, 0xffce33);
     this.comboGraphics.setPosition(cx, cy).setAlpha(1);
     this.comboGraphics.setScale(0.5);
 
-    this.messageText.setText(`¡${streakCount}\nSEGUIDOS!`);
+    this.messageText.setText(`¡${streakCount}\nSEGUIDOS!${extraLife ? '\n+1 VIDA' : ''}`);
     this.messageText.setColor('#7a3b00');
     this.messageText.setAlign('center');
     this.messageText.setAlpha(1);
@@ -987,18 +1052,18 @@ class GameScene extends Phaser.Scene {
     if (this.lives <= 0) {
       this.scene.start('ResultScene', {
         score: this.score,
+        goals: this.goals,
         highScore: this.highScore,
         isNewRecord: this.score >= this.highScore && this.score > 0,
       });
       return;
     }
 
-    const next = getDifficulty(this.score);
-    const distanceChanged = next.distance !== this.difficulty.distance || next.wallActive !== this.difficulty.wallActive;
+    const next = getDifficulty(this.goals);
+    const levelUp = next.tier > this.difficulty.tier;
     this.difficulty = next;
-    if (distanceChanged) this.setupDistance();
-    this.updateHud();
     this.placeBallForShot();
+    if (levelUp) this.showMessage(`NIVEL ${next.tier + 1}`, '#7fdcff');
     this.canShoot = true;
   }
 
