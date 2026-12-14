@@ -27,7 +27,7 @@ class CharacterSelectScene extends Phaser.Scene {
     const { width, height } = this.scale;
     this.sfx = this.registry.get('sfx');
 
-    this.add.rectangle(width / 2, height / 2, width, height, 0x0d3d15);
+    this.pitch = new TopDownPitch(this);
 
     this.add
       .text(width / 2, height * 0.1, 'ELIGE TU JUGADOR', {
@@ -35,6 +35,8 @@ class CharacterSelectScene extends Phaser.Scene {
         fontSize: '28px',
         fontStyle: 'bold',
         color: '#ffe066',
+        stroke: '#0d3d15',
+        strokeThickness: 6,
       })
       .setOrigin(0.5);
 
@@ -93,6 +95,8 @@ class CharacterSelectScene extends Phaser.Scene {
         fontSize: '24px',
         fontStyle: 'bold',
         color: '#ffffff',
+        stroke: '#0d3d15',
+        strokeThickness: 5,
       })
       .setOrigin(0.5);
 
@@ -113,7 +117,10 @@ class CharacterSelectScene extends Phaser.Scene {
       .text(width / 2, height * 0.9, 'VOLVER', {
         fontFamily: 'Arial, sans-serif',
         fontSize: '16px',
+        fontStyle: 'bold',
         color: '#dfffe0',
+        backgroundColor: '#0d3d15',
+        padding: { x: 12, y: 6 },
       })
       .setOrigin(0.5)
       .setInteractive({ useHandCursor: true });
@@ -168,11 +175,20 @@ class CharacterSelectScene extends Phaser.Scene {
       crest.badge.setText(slot >= 0 ? `J${slot + 1}` : '').setVisible(slot >= 0);
     });
 
+    // Las fichas del campo de fondo se visten con los elegidos.
+    const home = this.mode === 1 ? this.selectedIndex : this.picked[0];
+    const away = this.mode === 1 || this.picked.length < 2 ? (home + 1) % CHARACTERS.length : this.picked[1];
+    if (home != null) this.pitch.setTeams(CHARACTERS[home], CHARACTERS[away]);
+
     const name = (i) => CHARACTERS[i].name.toUpperCase();
     if (this.mode === 1) this.nameText.setText(name(this.selectedIndex));
     else if (this.picked.length === 2) this.nameText.setText(`${name(this.picked[0])}  vs  ${name(this.picked[1])}`);
     else this.nameText.setText('ELIGE 2 JUGADORES');
     this.playButton.setAlpha(this.ready() ? 1 : 0.4);
+  }
+
+  update(time, delta) {
+    this.pitch.update(Math.min(delta, 50) / 1000);
   }
 
   startGame() {
