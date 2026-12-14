@@ -100,8 +100,9 @@ class GameScene extends Phaser.Scene {
   create() {
     this.sfx = this.registry.get('sfx');
 
-    this.backdrop = this.add.graphics().setDepth(DEPTH.BACKDROP);
-    this.crowd = this.add.tileSprite(CENTER_X, 0, FIELD_WIDTH, 10, 'crowd_pattern').setDepth(DEPTH.BACKDROP + 1);
+    const character = this.registry.get('selectedCharacter') || CHARACTERS[DEFAULT_CHARACTER_INDEX];
+    this.stadium = new Stadium(this, character, DEPTH.BACKDROP);
+    this.backdrop = this.add.graphics().setDepth(DEPTH.BACKDROP + 1);
     this.pitchLines = this.add.graphics().setDepth(DEPTH.BACKDROP + 2);
     this.netGraphics = this.add.graphics().setDepth(depthForZ(-PITCH.NET_DEPTH));
     this.frameGraphics = this.add.graphics().setDepth(depthForZ(0));
@@ -140,22 +141,9 @@ class GameScene extends Phaser.Scene {
     const g = this.backdrop;
     g.clear();
 
-    // Tribuna: un plano vertical lejos detras del arco, con una valla de
-    // publicidad oscura abajo para que la red se lea contra un fondo liso.
-    const STAND_Z = -20;
-    const standTop = cam.project(0, 6, STAND_Z).y;
-    const boardTop = cam.project(0, 1, STAND_Z).y;
-    const standBottom = cam.project(0, 0, STAND_Z).y;
-
-    g.fillStyle(0x3f9fdc, 1);
-    g.fillRect(0, 0, FIELD_WIDTH, standTop);
-    g.fillStyle(0x7fc4e8, 1);
-    g.fillRect(0, standTop - 40, FIELD_WIDTH, 40);
-
-    this.crowd.setPosition(CENTER_X, (standTop + boardTop) / 2);
-    this.crowd.setSize(FIELD_WIDTH, boardTop - standTop);
-    g.fillStyle(0x16324f, 1);
-    g.fillRect(0, boardTop, FIELD_WIDTH, standBottom - boardTop);
+    // Estadio (tribunas, hinchada, valla) en src/world/Stadium.js.
+    const standBottom = this.stadium.layout(cam, FIELD_WIDTH);
+    const STAND_Z = STADIUM.Z;
 
     // Cesped con franjas de corte cada 4 m: dan la sensacion de profundidad.
     g.fillStyle(0x1e7a34, 1);
@@ -674,6 +662,7 @@ class GameScene extends Phaser.Scene {
     let comboTriggered = false;
 
     if (outcome === 'goal') {
+      this.stadium.cheer();
       this.score += 1;
       this.streak += 1;
       if (this.score > this.highScore) {
@@ -804,7 +793,7 @@ class GameScene extends Phaser.Scene {
     if (this.paused) return;
     const dt = Math.min(delta, 50) / 1000;
 
-    this.crowd.tilePositionX += 0.03 * delta;
+    this.stadium.update(dt);
     this.updateKeeper(dt);
 
     if (this.ballMoving) {
