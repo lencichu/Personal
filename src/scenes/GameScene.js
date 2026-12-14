@@ -72,6 +72,40 @@ function vibrate(msOrPattern) {
   }
 }
 
+const MISS_LABELS = {
+  saved: '¡PARADA!',
+  wide: 'FUERA',
+  stopped: 'CORTO',
+  blocked: '¡BLOQUEADO!',
+  crossbar: '¡POR ARRIBA!',
+};
+
+// Modo 2 jugadores: tanda de penales. Se turnan para tirar; el que no tira
+// es el arquero (con su cara). 5 tiros cada uno y, si empatan, muerte subita.
+const DUEL_ROUNDS = 5;
+
+function duelDifficulty(round) {
+  return { tier: 1, distance: 11, keeperMoves: true, keeperPatrolSpeed: Math.min(3, 1.2 + round * 0.2), wallActive: false };
+}
+
+// Indice del ganador, o null si la tanda sigue.
+function duelWinner(duel) {
+  const [a, b] = duel.goals;
+  const ta = duel.results[0].length;
+  const tb = duel.results[1].length;
+  const R = DUEL_ROUNDS;
+  if (ta <= R && tb <= R) {
+    if (a + (R - ta) < b) return 1;
+    if (b + (R - tb) < a) return 0;
+  }
+  if (ta === tb && ta >= R && a !== b) return a > b ? 0 : 1;
+  return null;
+}
+
+function keeperTexture(character) {
+  return `keeper_${character.id}`;
+}
+
 class GameScene extends Phaser.Scene {
   constructor() {
     super('GameScene');
@@ -95,19 +129,29 @@ class GameScene extends Phaser.Scene {
 
     this.keeperX = 0;
     this.keeperDirection = 1;
+
+    this.duel = null;
+    const players = this.registry.get('players');
+    if (this.registry.get('gameMode') === 2 && players && players.length === 2) {
+      this.duel = { players, goals: [0, 0], results: [[], []], turn: 0 };
+      this.difficulty = duelDifficulty(0);
+    }
   }
 
   create() {
     this.sfx = this.registry.get('sfx');
 
-    const character = this.registry.get('selectedCharacter') || CHARACTERS[DEFAULT_CHARACTER_INDEX];
+    const character = this.duel
+      ? this.duel.players[0]
+      : this.registry.get('selectedCharacter') || CHARACTERS[DEFAULT_CHARACTER_INDEX];
     this.stadium = new Stadium(this, character, DEPTH.BACKDROP);
     this.backdrop = this.add.graphics().setDepth(DEPTH.BACKDROP + 1);
     this.pitchLines = this.add.graphics().setDepth(DEPTH.BACKDROP + 2);
     this.netGraphics = this.add.graphics().setDepth(depthForZ(-PITCH.NET_DEPTH));
     this.frameGraphics = this.add.graphics().setDepth(depthForZ(0));
 
-    this.keeperSprite = this.add.image(0, 0, 'keeper_photo').setOrigin(0.5, KEEPER.FEET_ORIGIN_Y);
+    const keeperKey = this.duel ? keeperTexture(this.duel.players[1]) : 'keeper_photo';
+    this.keeperSprite = this.add.image(0, 0, keeperKey).setOrigin(0.5, KEEPER.FEET_ORIGIN_Y);
     this.wallSprites = WALL.XS.map(() =>
       this.add.image(0, 0, 'defender_placeholder').setOrigin(0.5, 1).setTint(WALL.TINT).setVisible(false),
     );
@@ -330,7 +374,57 @@ class GameScene extends Phaser.Scene {
   // ---------- HUD ----------
 
   createHud() {
-    const hud = [];
+    this.hudItems = [];
+    if (this.duel) this.createDuelHud();
+    else this.createSoloHud();
+
+    this.distText = this.add.text(16, FIELD_HEIGHT - 34, '', {
+      fontFamily: 'Arial, sans-serif',
+      fontSize: '14px',
+      fontStyle: 'bold',
+      color: '#2b1d0e',
+      backgroundColor: '#f2e6c9',
+      padding: { x: 10, y: 6 },
+    });
+
+    this.pauseButton = this.add
+      .text(FIELD_WIDTH - 46, FIELD_HEIGHT - 40, 'II', {
+        fontFamily: 'Arial, sans-serif',
+        fontSize: '18px',
+        fontStyle: 'bold',
+        color: '#2b1d0e',
+        backgroundColor: '#f2e6c9',
+        padding: { x: 12, y: 6 },
+      })
+      .setInteractive({ useHandCursor: true });
+    this.pauseButton.on('pointerdown', () => this.togglePause());
+
+    this.messageText = this.add
+      .text(CENTER_X, 400, '', {
+        fontFamily: 'Arial, sans-serif',
+        fontSize: '34px',
+        fontStyle: 'bold',
+        color: '#ffffff',
+        stroke: '#000000',
+        strokeThickness: 5,
+      })
+      .setOrigin(0.5)
+      .setAlpha(0);
+
+    this.aimGraphics = this.add.graphics().setDepth(DEPTH.AIM);
+    this.comboGraphics = this.add.graphics();
+
+    [...this.hudItems, this.distText, this.pauseButton].forEach((o) =>
+      o.setDepth(DEPTH.HUD),
+    );
+    this.comboGraphics.setDepth(DEPTH.HUD + 1);
+    this.messageText.setDepth(DEPTH.HUD + 2);
+
+    this.updateHud();
+  }
+
+  createSoloHud() {
+    const hud = this.hudItems;
     // Retrato + nombre del jugador elegido en CharacterSelectScene. Es solo
     // cosmetico (no afecta la jugabilidad), va arriba al centro donde hay
     // espacio libre entre el marcador y las vidas.
@@ -399,55 +493,71 @@ class GameScene extends Phaser.Scene {
       this.lifeIcons.unshift(icon);
     }
 
-    this.distText = this.add.text(16, FIELD_HEIGHT - 34, '', {
+    hud.push(this.scoreText, this.highScoreText, ...this.lifeIcons);
+  }
+
+  // Marcador de la tanda: escudo y goles de cada uno a los costados, con
+  // los ultimos 5 tiros (verde gol, rojo fallo), y al centro quien tira.
+  createDuelHud() {
+    const hud = this.hudItems;
+    const style = (size, color = '#ffffff') => ({
       fontFamily: 'Arial, sans-serif',
-      fontSize: '14px',
+      fontSize: `${size}px`,
       fontStyle: 'bold',
-      color: '#2b1d0e',
-      backgroundColor: '#f2e6c9',
-      padding: { x: 10, y: 6 },
+      color,
     });
+    this.duelSides = this.duel.players.map((player, i) => {
+      const left = i === 0;
+      const cx = left ? 34 : FIELD_WIDTH - 34;
+      const crest = this.add.image(cx, 36, player.crest).setDisplaySize(40, 50);
+      const goals = this.add
+        .text(left ? 62 : FIELD_WIDTH - 62, 18, '0', { ...style(30), backgroundColor: '#00000055', padding: { x: 9, y: 2 } })
+        .setOrigin(left ? 0 : 1, 0);
+      const name = this.add.text(cx, 64, player.name.toUpperCase(), style(11)).setOrigin(0.5, 0);
+      hud.push(crest, goals, name);
+      return { crest, goals, left };
+    });
+    this.duelMarks = this.add.graphics();
+    this.shooterCrest = this.add.image(CENTER_X, 34, this.duel.players[0].crest);
+    this.shooterLabel = this.add.text(CENTER_X, 64, '', style(13, '#ffe066')).setOrigin(0.5, 0);
+    hud.push(this.duelMarks, this.shooterCrest, this.shooterLabel);
+  }
 
-    this.pauseButton = this.add
-      .text(FIELD_WIDTH - 46, FIELD_HEIGHT - 40, 'II', {
-        fontFamily: 'Arial, sans-serif',
-        fontSize: '18px',
-        fontStyle: 'bold',
-        color: '#2b1d0e',
-        backgroundColor: '#f2e6c9',
-        padding: { x: 12, y: 6 },
-      })
-      .setInteractive({ useHandCursor: true });
-    this.pauseButton.on('pointerdown', () => this.togglePause());
-
-    this.messageText = this.add
-      .text(CENTER_X, 400, '', {
-        fontFamily: 'Arial, sans-serif',
-        fontSize: '34px',
-        fontStyle: 'bold',
-        color: '#ffffff',
-        stroke: '#000000',
-        strokeThickness: 5,
-      })
-      .setOrigin(0.5)
-      .setAlpha(0);
-
-    this.aimGraphics = this.add.graphics().setDepth(DEPTH.AIM);
-    this.comboGraphics = this.add.graphics();
-
-    [...hud, this.scoreText, this.highScoreText, ...this.lifeIcons, this.distText, this.pauseButton].forEach((o) =>
-      o.setDepth(DEPTH.HUD),
-    );
-    this.comboGraphics.setDepth(DEPTH.HUD + 1);
-    this.messageText.setDepth(DEPTH.HUD + 2);
-
-    this.updateHud();
+  updateDuelHud() {
+    const d = this.duel;
+    const shooter = d.players[d.turn];
+    this.shooterCrest.setTexture(shooter.crest).setDisplaySize(44, 55);
+    const suddenDeath = d.results[0].length >= DUEL_ROUNDS && d.results[1].length >= DUEL_ROUNDS;
+    this.shooterLabel.setText(`${suddenDeath ? 'MUERTE SUBITA · ' : ''}TIRA ${shooter.name.toUpperCase()}`);
+    const g = this.duelMarks;
+    g.clear();
+    this.duelSides.forEach((side, i) => {
+      side.goals.setText(String(d.goals[i]));
+      side.crest.setAlpha(i === d.turn ? 1 : 0.55);
+      const results = d.results[i];
+      const shown = results.length > DUEL_ROUNDS ? results.slice(-DUEL_ROUNDS) : results;
+      for (let k = 0; k < DUEL_ROUNDS; k++) {
+        const x = side.left ? 22 + k * 15 : FIELD_WIDTH - 22 - k * 15;
+        const y = 92;
+        if (k < shown.length) {
+          g.fillStyle(shown[k] ? 0x4cd964 : 0xff4d4d, 1);
+          g.fillCircle(x, y, 5.5);
+        } else {
+          g.lineStyle(1.5, 0xffffff, 0.6);
+          g.strokeCircle(x, y, 5);
+        }
+      }
+    });
   }
 
   updateHud() {
+    this.distText.setText(`DIST.\n${this.difficulty.distance} M`);
+    if (this.duel) {
+      this.updateDuelHud();
+      return;
+    }
     this.scoreText.setText(String(this.score));
     this.highScoreText.setText(String(this.highScore));
-    this.distText.setText(`DIST.\n${this.difficulty.distance} M`);
     this.lifeIcons.forEach((icon, i) => {
       const lost = i >= this.lives;
       icon.setTint(lost ? 0x666666 : 0xffffff);
@@ -658,6 +768,10 @@ class GameScene extends Phaser.Scene {
   resolveShot(outcome) {
     if (this.shotResolved) return;
     this.shotResolved = true;
+    if (this.duel) {
+      this.resolveDuelShot(outcome);
+      return;
+    }
 
     let comboTriggered = false;
 
@@ -683,14 +797,7 @@ class GameScene extends Phaser.Scene {
     } else {
       this.streak = 0;
       this.lives -= 1;
-      const labels = {
-        saved: '¡PARADA!',
-        wide: 'FUERA',
-        stopped: 'CORTO',
-        blocked: '¡BLOQUEADO!',
-        crossbar: '¡POR ARRIBA!',
-      };
-      this.showMessage(labels[outcome] || 'FALLO', '#ff6b6b');
+      this.showMessage(MISS_LABELS[outcome] || 'FALLO', '#ff6b6b');
       this.sfx.miss();
       vibrate(25);
     }
@@ -699,6 +806,46 @@ class GameScene extends Phaser.Scene {
     // La pelota sigue con su fisica (rebota en el arquero, cae en la red...)
     // hasta que se prepara el siguiente tiro.
     this.time.delayedCall(comboTriggered ? COMBO_RESET_DELAY_MS : RESET_DELAY_MS, () => this.afterShot());
+  }
+
+  resolveDuelShot(outcome) {
+    const d = this.duel;
+    const shooter = d.players[d.turn].name.toUpperCase();
+    const keeper = d.players[1 - d.turn].name.toUpperCase();
+    const scored = outcome === 'goal';
+    d.results[d.turn].push(scored);
+    if (scored) {
+      d.goals[d.turn] += 1;
+      this.stadium.cheer();
+      this.showMessage(`¡GOL DE\n${shooter}!`, '#ffe066');
+      this.sfx.goal();
+      vibrate([30, 40, 30]);
+    } else {
+      this.showMessage(outcome === 'saved' ? `¡PARADA DE\n${keeper}!` : MISS_LABELS[outcome] || 'FALLO', '#ff6b6b');
+      this.sfx.miss();
+      vibrate(25);
+    }
+    this.updateHud();
+    this.time.delayedCall(RESET_DELAY_MS + 300, () => this.afterDuelShot());
+  }
+
+  afterDuelShot() {
+    const d = this.duel;
+    const winner = duelWinner(d);
+    if (winner !== null) {
+      this.scene.start('ResultScene', { duel: { players: d.players, goals: d.goals, winner } });
+      return;
+    }
+    // Cambio de roles: el que atajaba ahora tira, y su hinchada pasa al frente.
+    d.turn = 1 - d.turn;
+    this.difficulty = duelDifficulty(d.results[1].length);
+    this.keeperSprite.setTexture(keeperTexture(d.players[1 - d.turn]));
+    this.keeperX = 0;
+    this.stadium.setTeam(d.players[d.turn]);
+    this.updateHud();
+    this.placeBallForShot();
+    this.showMessage(`TIRA\n${d.players[d.turn].name.toUpperCase()}`, '#ffffff');
+    this.canShoot = true;
   }
 
   showMessage(text, color) {

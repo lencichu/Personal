@@ -10,12 +10,16 @@ class BootScene extends Phaser.Scene {
     this.load.image('crest_enzo', 'assets/familia/crest-enzo-sm.png');
     this.load.image('crest_antonio', 'assets/familia/crest-antonio-sm.png');
     this.load.image('crest_ja', 'assets/familia/crest-ja-sm.png');
+    // Un arquero por jugador (para el modo 2 jugadores): el mismo cuerpo con su cara.
+    CHARACTERS.forEach((c) => this.load.image(`keeper_${c.id}`, `assets/familia/keeper-${c.id}.png`));
   }
 
   create() {
     this.generatePlaceholderTextures();
     this.registry.set('sfx', new SoundManager());
     this.registry.set('selectedCharacter', CHARACTERS[DEFAULT_CHARACTER_INDEX]);
+    this.registry.set('gameMode', 1);
+    this.registry.set('players', [CHARACTERS[DEFAULT_CHARACTER_INDEX], CHARACTERS[0]]);
     this.scene.start('MenuScene');
   }
 

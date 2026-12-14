@@ -50,14 +50,30 @@ class Stadium {
     this.front = scene.add.graphics().setDepth(depth + 0.2);
     this.flags = scene.add.graphics().setDepth(depth + 0.3);
     this.bannerText = scene.add
-      .text(0, 0, `¡VAMOS ${character.name.toUpperCase()}!`, {
-        fontFamily: 'Arial Black, Arial, sans-serif',
-        fontStyle: 'bold',
-        color: hexColor(this.colors.secondary === 0xffffff ? 0xffffff : 0xffe066),
-      })
+      .text(0, 0, '', { fontFamily: 'Arial Black, Arial, sans-serif', fontStyle: 'bold' })
       .setOrigin(0.5)
       .setDepth(depth + 0.25);
     this.lower.tilePositionX = 37;
+    this.updateBannerText();
+  }
+
+  updateBannerText() {
+    this.bannerText.setText(`¡VAMOS ${this.team.name.toUpperCase()}!`);
+    this.bannerText.setColor(hexColor(this.colors.secondary === 0xffffff ? 0xffffff : 0xffe066));
+  }
+
+  // Cambia la hinchada al equipo de otro jugador (modo 2 jugadores).
+  setTeam(character) {
+    if (character.id === this.team.id) return;
+    this.team = character;
+    this.colors = character.colors;
+    this.crowdKey = this.makeCrowdTexture();
+    this.ledKey = this.makeLedTexture();
+    this.upper.setTexture(this.crowdKey);
+    this.lower.setTexture(this.crowdKey);
+    this.board.setTexture(this.ledKey);
+    this.updateBannerText();
+    if (this.cam) this.layout(this.cam, this.width);
   }
 
   // Hinchas en dos filas: torso con la camiseta del equipo (o la segunda
