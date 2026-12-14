@@ -1,9 +1,9 @@
-// Jugadores seleccionables. Por ahora todos usan el mismo placeholder de
-// avatar (generado en BootScene), diferenciados solo por tinte y nombre;
-// cuando haya fotos reales de cada uno, cada entrada puede sumar su propia
-// texture key (ej. "photo": "jugador1_photo") en vez del placeholder.
+// Jugadores seleccionables. Cada uno tiene su escudo (cargado en BootScene).
+// El orden es el de la pantalla de seleccion: el del medio es el elegido
+// por defecto. Es solo cosmetico: no cambia la jugabilidad.
 const CHARACTERS = [
-  { id: 0, name: 'Jugador 1', tint: 0x3355aa },
-  { id: 1, name: 'Jugador 2', tint: 0xcc5533 },
-  { id: 2, name: 'Jugador 3', tint: 0x2f9e56 },
+  { id: 'antonio', name: 'Antonio', crest: 'crest_antonio' },
+  { id: 'enzo', name: 'Enzo', crest: 'crest_enzo' },
+  { id: 'ja', name: 'JA', crest: 'crest_ja' },
 ];
+const DEFAULT_CHARACTER_INDEX = 1;

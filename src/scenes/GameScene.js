@@ -348,11 +348,10 @@ class GameScene extends Phaser.Scene {
     // espacio libre entre el marcador y las vidas.
     const character = this.registry.get('selectedCharacter');
     if (character) {
-      hud.push(this.add.image(CENTER_X, 30, 'avatar_placeholder').setTint(character.tint).setScale(0.5));
-      hud.push(this.add.circle(CENTER_X, 30, 17).setStrokeStyle(2, 0xffffff, 0.7));
+      hud.push(this.add.image(CENTER_X, 30, character.crest).setDisplaySize(40, 50));
       hud.push(
         this.add
-          .text(CENTER_X, 56, character.name, {
+          .text(CENTER_X, 64, character.name, {
             fontFamily: 'Arial, sans-serif',
             fontSize: '11px',
             fontStyle: 'bold',
