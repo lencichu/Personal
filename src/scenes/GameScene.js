@@ -29,10 +29,11 @@ const WALL = {
   TEXTURE_METERS: 1.85 / 0.87,
 };
 
-// Gesto -> tiro: la pelota sigue la linea dibujada (ver ShotPhysics.js).
+// Gesto -> tiro: la pelota hace la curva que mas se parece al trazo (ver ShotPhysics.js).
 const SHOT = {
   MIN_DRAG: 30, // px de juego hacia arriba para que cuente como tiro
   MIN_POINT_SPACING: 4,
+  DRAW_TIME: 1.5, // s para dibujar, desde que el dedo empieza a moverse
   TIMEOUT: 5, // s: si nada lo resolvio antes, el tiro quedo corto
   STOPPED_SPEED: 0.4,
   BEND_BONUS: 0.08, // curva (fraccion del largo) desde la que el gol cuenta como "con efecto"
@@ -695,19 +696,35 @@ class GameScene extends Phaser.Scene {
   onPointerDown(pointer) {
     if (!this.canShoot || this.paused) return;
     this.dragging = true;
+    this.drawTime = 0;
     this.dragPoints = [{ x: pointer.x, y: pointer.y }];
   }
 
   onPointerMove(pointer) {
     if (!this.dragging) return;
     this.addDragPoint(pointer);
-    this.drawShotLine(this.shotLine());
   }
 
   onPointerUp(pointer) {
     if (!this.dragging) return;
-    this.dragging = false;
     this.addDragPoint(pointer);
+    this.releaseShot();
+  }
+
+  // Cada cuadro mientras se dibuja. Al acabarse el tiempo sale lo dibujado.
+  updateDrawing(dt) {
+    if (!this.dragging) return;
+    if (this.dragPoints.length > 1) this.drawTime += dt;
+    if (this.drawTime >= SHOT.DRAW_TIME) {
+      this.releaseShot();
+      return;
+    }
+    this.drawShotLine(this.shotLine());
+    this.drawTimer(1 - this.drawTime / SHOT.DRAW_TIME);
+  }
+
+  releaseShot() {
+    this.dragging = false;
     const shot = this.shotLine();
     this.drawShotLine(shot);
     // La linea se desvanece mientras la pelota la recorre.
@@ -729,6 +746,18 @@ class GameScene extends Phaser.Scene {
     return buildScreenLine(this.camera3d, this.ball, points);
   }
 
+  // Aro alrededor de la pelota que se vacia; al final se pone rojo.
+  drawTimer(left) {
+    const p = this.camera3d.project(this.ball.x, this.ball.y, this.ball.z);
+    const g = this.aimGraphics;
+    const from = -Math.PI / 2;
+    g.lineStyle(7, 0x000000, 0.3).strokeCircle(p.x, p.y, 46);
+    g.lineStyle(7, left > 0.35 ? 0xffe066 : 0xff5a4d, 1);
+    g.beginPath();
+    g.arc(p.x, p.y, 46, from, from + Math.PI * 2 * left);
+    g.strokePath();
+  }
+
   // Lo dibujado va marcado; lo que se completa solo hasta el arco, tenue.
   drawShotLine(shot) {
     const g = this.aimGraphics;
@@ -742,10 +771,10 @@ class GameScene extends Phaser.Scene {
       for (const p of points.slice(1)) g.lineTo(p.x, p.y);
       g.strokePath();
     };
-    const finger = shot.line.slice(0, shot.drawn);
-    stroke(finger, 8, 0xffe066, 0.25);
-    stroke(finger, 4, 0xffe066, 0.95);
-    if (shot.line.length > shot.drawn) stroke(shot.line.slice(shot.drawn - 1), 3, 0xffffff, 0.45);
+    stroke(shot.trace, 8, 0xffe066, 0.25);
+    stroke(shot.trace, 4, 0xffe066, 0.95);
+    const drawn = shot.trace.length;
+    if (shot.line.length > drawn) stroke(shot.line.slice(drawn - 1), 3, 0xffffff, 0.45);
   }
 
   // ---------- Tiro ----------
@@ -920,6 +949,7 @@ class GameScene extends Phaser.Scene {
 
     this.stadium.update(dt);
     this.updateKeeper(dt);
+    this.updateDrawing(delta / 1000);
 
     if (this.ballMoving) {
       this.shotTime += dt;

@@ -197,15 +197,17 @@ function stepBall(ball, dt, bodies) {
 
 // ---------- Tiro dibujado con el dedo ----------
 //
-// La pelota recorre la linea dibujada: cada punto de pantalla se convierte en
+// La pelota no copia el trazo: hace la curva simple (un solo efecto, como una
+// pelota de verdad) que mas se le parece, asi un zigzag sale casi recto. Esa
+// curva se recorre tal cual en pantalla: cada punto de pantalla se convierte en
 // un punto de la cancha eligiendo a que distancia (z) esta la pelota cuando
 // pasa por ahi. Con una recta sale un vuelo recto en 3D; con una curva, la
 // pelota se ve pasar por la curva. Siempre termina en la linea de gol, asi que
 // la potencia es automatica: solo depende de la distancia.
 const SHOT_PATH = {
   SAMPLES: 240,
-  SMOOTH: 5, // muestras a cada lado que promedian el temblor del dedo
-  GRAB_RADIUS: 90, // px: si el dedo empieza asi de cerca, la linea es la del dedo tal cual
+  MAX_BEND: 0.22, // cuanto puede apartarse de la recta (fraccion de su largo)
+  GRAB_RADIUS: 90, // px: si el dedo empieza asi de cerca, se apunta donde se suelta el dedo
   LOW_HEIGHT: 0.35, // m: altura de llegada si el trazo no alcanza el arco
   TIME_BASE: 0.4, // s de vuelo = base + por metro
   TIME_PER_METER: 0.03,
@@ -236,9 +238,58 @@ function resamplePolyline(points, count) {
   return out;
 }
 
+// Curva simple (Bezier cuadratica) que mas se parece al trazo, con su mismo
+// principio y final y el efecto limitado.
+function fitSimpleCurve(pts) {
+  const n = pts.length - 1;
+  const a = pts[0];
+  const b = pts[n];
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const len2 = dx * dx + dy * dy || 1;
+  const curve = (c) =>
+    pts.map((_, i) => {
+      const t = i / n;
+      const k = 1 - t;
+      return { x: k * k * a.x + 2 * k * t * c.x + t * t * b.x, y: k * k * a.y + 2 * k * t * c.y + t * t * b.y };
+    });
+  let c = null;
+  let at = pts.map((_, i) => i / n); // t de la curva que le toca a cada punto
+  for (let pass = 0; pass < 6; pass++) {
+    let sw = 0;
+    let sx = 0;
+    let sy = 0;
+    pts.forEach((p, i) => {
+      const t = at[i];
+      const w = 2 * t * (1 - t);
+      sw += w * w;
+      sx += w * (p.x - (1 - t) ** 2 * a.x - t * t * b.x);
+      sy += w * (p.y - (1 - t) ** 2 * a.y - t * t * b.y);
+    });
+    // Control en ejes de la recta: along a lo largo, side de costado.
+    const cx = sx / sw - a.x;
+    const cy = sy / sw - a.y;
+    const max = SHOT_PATH.MAX_BEND * 2; // la curva se aparta la mitad que su control
+    const along = Math.min(0.85, Math.max(0.15, (cx * dx + cy * dy) / len2));
+    const side = Math.min(max, Math.max(-max, (cy * dx - cx * dy) / len2));
+    c = { x: a.x + along * dx - side * dy, y: a.y + along * dy + side * dx };
+    // Reasignar cada punto segun su fraccion de largo sobre la curva nueva.
+    const line = curve(c);
+    const cum = [0];
+    for (let i = 1; i <= n; i++) cum.push(cum[i - 1] + Math.hypot(line[i].x - line[i - 1].x, line[i].y - line[i - 1].y));
+    let k = 1;
+    at = pts.map((_, i) => {
+      const d = (cum[n] * i) / n;
+      while (k < n && cum[k] < d) k++;
+      return (k - 1 + (d - cum[k - 1]) / (cum[k] - cum[k - 1] || 1)) / n;
+    });
+  }
+  return curve(c);
+}
+
 // Trazo del dedo -> linea de pantalla que va a seguir la pelota: sale de la
 // pelota, termina donde se solto el dedo y, si eso queda antes del arco, sigue
-// en la misma direccion hasta el. drawn: cuantos puntos son del dedo.
+// en la misma direccion hasta el. trace: el trazo (para dibujarlo).
 function buildScreenLine(cam, ball, finger) {
   const start = cam.project(ball.x, ball.y, ball.z);
   const raw = resamplePolyline(finger, SHOT_PATH.SAMPLES);
@@ -246,15 +297,11 @@ function buildScreenLine(cam, ball, finger) {
   const ox = start.x - raw[0].x;
   const oy = start.y - raw[0].y;
   const near = Math.hypot(ox, oy) <= SHOT_PATH.GRAB_RADIUS;
-  const line = raw.map((_, i) => {
-    const r = Math.min(SHOT_PATH.SMOOTH, i, n - i);
-    let x = 0;
-    let y = 0;
-    for (let k = i - r; k <= i + r; k++) { x += raw[k].x; y += raw[k].y; }
+  const trace = raw.map((p, i) => {
     const keep = near ? 1 - i / n : 1;
-    return { x: x / (2 * r + 1) + ox * keep, y: y / (2 * r + 1) + oy * keep };
+    return { x: p.x + ox * keep, y: p.y + oy * keep };
   });
-  const drawn = line.length;
+  const line = fitSimpleCurve(trace);
 
   const end = line[n];
   if (cam.screenToPlaneZ(end.x, end.y, 0).y < SHOT_PATH.LOW_HEIGHT) {
@@ -274,7 +321,7 @@ function buildScreenLine(cam, ball, finger) {
     }
     line.push({ x: end.x + dx * hi, y: end.y + dy * hi });
   }
-  return { line, drawn };
+  return { line, trace };
 }
 
 // Linea de pantalla -> recorrido en la cancha: puntos {t, x, y, z} hasta z=0.

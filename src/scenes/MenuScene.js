@@ -9,8 +9,8 @@ const MENU = {
   PLAY_Y: 0.78,
   STEPS_Y: 0.89,
   STEPS: [
-    'Dibuja el tiro con el dedo',
-    'El balón sigue tu línea',
+    'Dibuja el tiro: ¡tienes 1,5 segundos!',
+    'Una curva da efecto, el zigzag no vale',
     'Rodea la barrera y busca la escuadra',
   ],
 };
