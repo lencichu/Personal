@@ -1,14 +1,16 @@
-// Seleccion de jugador: arriba se elige 1 o 2 jugadores; abajo, tres escudos
-// en fila con Enzo en el centro. Los elegidos crecen y quedan al frente; los
+// Seleccion de jugador: arriba se elige 1 o 2 jugadores; abajo, los
+// escudos en dos filas de dos. Los elegidos crecen y quedan al frente; los
 // otros se achican y oscurecen.
 // - 1 jugador: tocar un escudo lo elige; tocarlo otra vez (o el boton) juega.
 // - 2 jugadores: se eligen dos (J1 tira primero); tocar uno elegido lo quita.
 const SELECT = {
-  SLOT_Y: 0.44,
-  SIDE_OFFSET: 140,
-  SIZE: 190, // alto del escudo en reposo, en pixeles
-  SELECTED_SCALE: 1.2,
-  IDLE_SCALE: 0.8,
+  COLUMNS: 2,
+  FIRST_ROW_Y: 272,
+  ROW_GAP: 188,
+  COLUMN_GAP: 200,
+  SIZE: 162, // alto del escudo en reposo, en pixeles
+  SELECTED_SCALE: 1.14,
+  IDLE_SCALE: 0.86,
   IDLE_ALPHA: 0.55,
   TWEEN_MS: 220,
 };
@@ -67,15 +69,15 @@ class CharacterSelectScene extends Phaser.Scene {
     const single = indexOf(this.registry.get('selectedCharacter'));
     this.selectedIndex = single >= 0 ? single : DEFAULT_CHARACTER_INDEX;
     const pair = (this.registry.get('players') || []).map(indexOf).filter((i) => i >= 0);
-    this.picked = pair.length === 2 && pair[0] !== pair[1] ? pair : [DEFAULT_CHARACTER_INDEX, 0];
+    this.picked = pair.length === 2 && pair[0] !== pair[1] ? pair : [0, 1];
 
-    const slotY = height * SELECT.SLOT_Y;
     this.crests = CHARACTERS.map((character, i) => {
-      const x = width / 2 + (i - DEFAULT_CHARACTER_INDEX) * SELECT.SIDE_OFFSET;
+      const x = width / 2 + ((i % SELECT.COLUMNS) - (SELECT.COLUMNS - 1) / 2) * SELECT.COLUMN_GAP;
+      const slotY = SELECT.FIRST_ROW_Y + Math.floor(i / SELECT.COLUMNS) * SELECT.ROW_GAP;
       const crest = this.add.image(x, slotY, character.crest).setInteractive({ useHandCursor: true });
       crest.baseScale = SELECT.SIZE / crest.height;
       crest.badge = this.add
-        .text(x, slotY - (SELECT.SIZE * SELECT.SELECTED_SCALE) / 2 - 6, '', {
+        .text(x - 66, slotY - 74, '', {
           fontFamily: 'Arial, sans-serif',
           fontSize: '16px',
           fontStyle: 'bold',
@@ -83,14 +85,14 @@ class CharacterSelectScene extends Phaser.Scene {
           backgroundColor: '#ffe066',
           padding: { x: 8, y: 3 },
         })
-        .setOrigin(0.5, 1)
+        .setOrigin(0.5)
         .setDepth(3);
       crest.on('pointerdown', () => this.onCrest(i));
       return crest;
     });
 
     this.nameText = this.add
-      .text(width / 2, slotY + (SELECT.SIZE * SELECT.SELECTED_SCALE) / 2 + 34, '', {
+      .text(width / 2, height * 0.735, '', {
         fontFamily: 'Arial, sans-serif',
         fontSize: '24px',
         fontStyle: 'bold',
@@ -101,7 +103,7 @@ class CharacterSelectScene extends Phaser.Scene {
       .setOrigin(0.5);
 
     this.playButton = this.add
-      .text(width / 2, height * 0.76, '¡A JUGAR!', {
+      .text(width / 2, height * 0.815, '¡A JUGAR!', {
         fontFamily: 'Arial, sans-serif',
         fontSize: '28px',
         fontStyle: 'bold',
@@ -114,7 +116,7 @@ class CharacterSelectScene extends Phaser.Scene {
     this.playButton.on('pointerdown', () => this.startGame());
 
     const backButton = this.add
-      .text(width / 2, height * 0.9, 'VOLVER', {
+      .text(width / 2, height * 0.91, 'VOLVER', {
         fontFamily: 'Arial, sans-serif',
         fontSize: '16px',
         fontStyle: 'bold',

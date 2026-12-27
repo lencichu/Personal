@@ -136,7 +136,7 @@ class Stadium {
     const w = Math.ceil(probe.measureText(label).width);
     const tex = textures.createCanvas(key, w, 20);
     const ctx = tex.getContext();
-    ctx.fillStyle = hexColor(shade(this.colors.primary, 0.55));
+    ctx.fillStyle = hexColor(this.colors.panel || shade(this.colors.primary, 0.55));
     ctx.fillRect(0, 0, w, 20);
     ctx.fillStyle = 'rgba(255,255,255,0.06)';
     for (let x = 0; x < w; x += 3) ctx.fillRect(x, 0, 1, 20); // puntos del LED
@@ -220,7 +220,7 @@ class Stadium {
     f.fillStyle(0x000000, 0.35);
     f.fillRect(0, upperTop, width, Math.max(2, 0.5 * scale));
     // Baranda entre bandejas, del color del equipo.
-    f.fillStyle(shade(this.colors.primary, 0.6), 1);
+    f.fillStyle(this.colors.panel || shade(this.colors.primary, 0.6), 1);
     f.fillRect(0, balconyTop, width, lowerTop - balconyTop);
     f.fillStyle(0xffffff, 0.25);
     f.fillRect(0, balconyTop, width, Math.max(1, 0.06 * scale));
@@ -239,7 +239,7 @@ class Stadium {
     const cLeft = this.x(-3.6);
     const cRight = this.x(3.6);
     const cBottom = this.y(S.BALCONY[0] - 0.9);
-    f.fillStyle(this.colors.primary, 1);
+    f.fillStyle(this.colors.panel || this.colors.primary, 1);
     f.fillRect(cLeft, lowerTop, cRight - cLeft, cBottom - lowerTop);
     f.lineStyle(Math.max(1, 0.06 * scale), this.colors.secondary, 1);
     f.strokeRect(cLeft, lowerTop, cRight - cLeft, cBottom - lowerTop);

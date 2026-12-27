@@ -25,7 +25,8 @@ const WALL = {
   HALF_WIDTH: 0.3,
   HALF_DEPTH: 0.2,
   HEIGHT: 1.85,
-  TINT: 0xe05a5a,
+  // defender-*.png: misma proporcion que el arquero (figura al 87% del alto).
+  TEXTURE_METERS: 1.85 / 0.87,
 };
 
 // Gesto -> tiro. Velocidades en m/s.
@@ -145,6 +146,9 @@ class GameScene extends Phaser.Scene {
     this.score = 0; // puntos (con los extra)
     this.goals = 0; // goles: marcan el nivel
     this.lives = START_LIVES;
+    // La escena se reutiliza entre partidas: olvidar los textos ya destruidos.
+    this.distText = null;
+    this.pendingLifeSlot = null;
     this.streak = 0;
     this.highScore = parseInt(localStorage.getItem(HIGH_SCORE_KEY) || '0', 10);
     this.difficulty = getDifficulty(0);
@@ -186,7 +190,7 @@ class GameScene extends Phaser.Scene {
     const keeperKey = this.duel ? keeperTexture(this.duel.players[1]) : 'keeper_photo';
     this.keeperSprite = this.add.image(0, 0, keeperKey).setOrigin(0.5, KEEPER.FEET_ORIGIN_Y);
     this.wallSprites = Array.from({ length: WALL.MAX }, () =>
-      this.add.image(0, 0, 'defender_placeholder').setOrigin(0.5, 1).setTint(WALL.TINT).setVisible(false),
+      this.add.image(0, 0, `defender_${CHARACTERS[0].id}`).setOrigin(0.5, KEEPER.FEET_ORIGIN_Y).setVisible(false),
     );
 
     // Tamaño fijo y se escala: cambiarle el tamaño a una elipse cada cuadro la descentra.
@@ -357,7 +361,7 @@ class GameScene extends Phaser.Scene {
       if (!p) return;
       sprite
         .setPosition(p.x, p.y)
-        .setDisplaySize(WALL.HALF_WIDTH * 2.4 * p.scale, WALL.HEIGHT * p.scale)
+        .setScale((WALL.TEXTURE_METERS * p.scale) / sprite.height)
         .setDepth(depthForZ(member.z));
     });
   }
@@ -414,6 +418,9 @@ class GameScene extends Phaser.Scene {
     const cx = b.x + ux * PITCH.WALL_DISTANCE;
     const cz = b.z + uz * PITCH.WALL_DISTANCE;
     if (cz < 1.5) return;
+    // Caras al azar y sin repetir en cada tiro.
+    const faces = Phaser.Utils.Array.Shuffle([...CHARACTERS]);
+    this.wallSprites.forEach((sprite, i) => sprite.setTexture(`defender_${faces[i % faces.length].id}`));
     for (let i = 0; i < d.wallSize; i++) {
       const offset = (i - (d.wallSize - 1) / 2) * WALL.SPACING;
       this.wallMembers.push({ x: cx - uz * offset, z: cz + ux * offset });
@@ -467,14 +474,15 @@ class GameScene extends Phaser.Scene {
     if (this.duel) this.createDuelHud();
     else this.createSoloHud();
 
-    this.distText = this.add.text(16, FIELD_HEIGHT - 34, '', {
+    this.distText = this.add.text(16, FIELD_HEIGHT - 8, '', {
       fontFamily: 'Arial, sans-serif',
       fontSize: '14px',
       fontStyle: 'bold',
       color: '#2b1d0e',
       backgroundColor: '#f2e6c9',
       padding: { x: 10, y: 6 },
-    });
+    })
+      .setOrigin(0, 1);
 
     this.pauseButton = this.add
       .text(FIELD_WIDTH - 46, FIELD_HEIGHT - 40, 'II', {
