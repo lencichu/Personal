@@ -6,8 +6,7 @@ class BootScene extends Phaser.Scene {
   preload() {
     this.load.image('title_enzo', 'assets/familia/title-enzo.png');
     this.load.image('ball', 'assets/familia/ball.png');
-    this.load.image('keeper_photo', 'assets/familia/keeper.png');
-    // Por jugador: escudo, arquero (modo 2 jugadores) y defensor de la barrera.
+    // Por jugador: escudo, arquero y defensor de la barrera.
     CHARACTERS.forEach((c) => {
       this.load.image(c.crest, `assets/familia/crest-${c.id}-sm.png`);
       this.load.image(`keeper_${c.id}`, `assets/familia/${c.keeperImage}`);

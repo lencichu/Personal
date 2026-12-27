@@ -12,7 +12,7 @@ const KEEPER = {
   HALF_WIDTH: 0.5,
   HALF_DEPTH: 0.2,
   HEIGHT: 1.9,
-  // keeper_photo (400x620): la figura ocupa ~87% del alto y los pies quedan
+  // keeper_<id> (400x620): la figura ocupa ~87% del alto y los pies quedan
   // al 96%, asi que la imagen entera "mide" 1.9 / 0.87 m.
   TEXTURE_METERS: 1.9 / 0.87,
   FEET_ORIGIN_Y: 0.96,
@@ -187,7 +187,7 @@ class GameScene extends Phaser.Scene {
     this.netGraphics = this.add.graphics().setDepth(depthForZ(-PITCH.NET_DEPTH));
     this.frameGraphics = this.add.graphics().setDepth(depthForZ(0));
 
-    const keeperKey = this.duel ? keeperTexture(this.duel.players[1]) : 'keeper_photo';
+    const keeperKey = keeperTexture(this.duel ? this.duel.players[1] : CHARACTERS[0]);
     this.keeperSprite = this.add.image(0, 0, keeperKey).setOrigin(0.5, KEEPER.FEET_ORIGIN_Y);
     this.wallSprites = Array.from({ length: WALL.MAX }, () =>
       this.add.image(0, 0, `defender_${CHARACTERS[0].id}`).setOrigin(0.5, KEEPER.FEET_ORIGIN_Y).setVisible(false),
@@ -393,6 +393,7 @@ class GameScene extends Phaser.Scene {
     this.ball = createBall(side, d.distance);
     this.distance = Math.hypot(side, d.distance);
     this.camera3d = new PitchCamera(d.distance, FIELD_WIDTH, side);
+    this.pickFaces();
     this.setupWall();
     this.setupKeeper();
     this.drawBackdrop();
@@ -401,6 +402,15 @@ class GameScene extends Phaser.Scene {
     this.ballRotation = 0;
     this.syncBallVisual();
     if (this.distText) this.updateHud();
+  }
+
+  // Caras al azar en cada tiro: la barrera toma del principio de la lista y el
+  // arquero la ultima, asi solo coinciden si la barrera usa todas. En el modo
+  // 2 jugadores el arquero es el rival (ver el cambio de turno).
+  pickFaces() {
+    const faces = Phaser.Utils.Array.Shuffle([...CHARACTERS]);
+    this.wallSprites.forEach((sprite, i) => sprite.setTexture(`defender_${faces[i % faces.length].id}`));
+    if (!this.duel) this.keeperSprite.setTexture(keeperTexture(faces[faces.length - 1]));
   }
 
   // Barrera sobre la linea de la pelota al palo cercano, a 9,15 m.
@@ -418,9 +428,6 @@ class GameScene extends Phaser.Scene {
     const cx = b.x + ux * PITCH.WALL_DISTANCE;
     const cz = b.z + uz * PITCH.WALL_DISTANCE;
     if (cz < 1.5) return;
-    // Caras al azar y sin repetir en cada tiro.
-    const faces = Phaser.Utils.Array.Shuffle([...CHARACTERS]);
-    this.wallSprites.forEach((sprite, i) => sprite.setTexture(`defender_${faces[i % faces.length].id}`));
     for (let i = 0; i < d.wallSize; i++) {
       const offset = (i - (d.wallSize - 1) / 2) * WALL.SPACING;
       this.wallMembers.push({ x: cx - uz * offset, z: cz + ux * offset });
