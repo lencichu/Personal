@@ -74,18 +74,30 @@ class PitchCamera {
     return this.cy - this.focal * Math.tan(CAMERA.TILT);
   }
 
-  // Punto del plano de la linea de gol (z=0) que se ve en (sx, sy) de pantalla.
-  screenToGoalPlane(sx, sy) {
+  // Direccion en la cancha del rayo que pasa por (sx, sy) de pantalla.
+  screenRay(sx, sy) {
     const r = (sx - this.cx) / this.focal;
     const u = -(sy - this.cy) / this.focal;
-    const up = u * this.cos - this.sin;
     const ahead = u * this.sin + this.cos;
-    const dir = {
+    return {
       x: r * this.yawCos - ahead * this.yawSin,
-      y: up,
+      y: u * this.cos - this.sin,
       z: -r * this.yawSin - ahead * this.yawCos,
     };
-    const t = -this.pos.z / dir.z;
+  }
+
+  // Punto del plano vertical a distancia z del arco (0 = linea de gol) que se
+  // ve en (sx, sy).
+  screenToPlaneZ(sx, sy, z) {
+    const dir = this.screenRay(sx, sy);
+    const t = (z - this.pos.z) / dir.z;
     return { x: this.pos.x + dir.x * t, y: this.pos.y + dir.y * t };
+  }
+
+  // z del punto a esa altura que se ve en (sx, sy); null si el rayo no baja.
+  screenToGroundZ(sx, sy, height) {
+    const dir = this.screenRay(sx, sy);
+    if (dir.y >= -1e-6) return null;
+    return this.pos.z + (dir.z * (height - this.pos.y)) / dir.y;
   }
 }

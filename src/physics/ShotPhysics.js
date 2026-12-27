@@ -41,16 +41,9 @@ function createBall(x, z) {
     vx: 0, vy: 0, vz: 0,
     // Giro sobre el eje vertical, en rad/s. Positivo = la pelota dobla hacia +x.
     curl: 0,
+    path: null, // recorrido dibujado que esta siguiendo (ver buildShotPath)
     inGoal: false,
   };
-}
-
-// yaw: angulo horizontal (+ hacia +x). pitch: angulo de elevacion sobre el piso.
-function launchBall(ball, speed, yaw, pitch, curl) {
-  ball.vx = speed * Math.cos(pitch) * Math.sin(yaw);
-  ball.vy = speed * Math.sin(pitch);
-  ball.vz = -speed * Math.cos(pitch) * Math.cos(yaw);
-  ball.curl = curl;
 }
 
 function ballSpeed(ball) {
@@ -175,11 +168,15 @@ function stepBall(ball, dt, bodies) {
   while (left > 1e-9) {
     const h = Math.min(PHYSICS.STEP, left);
     left -= h;
-    applyFlightForces(ball, h);
     const prevZ = ball.z;
-    ball.x += ball.vx * h;
-    ball.y += ball.vy * h;
-    ball.z += ball.vz * h;
+    if (ball.path) {
+      followPath(ball, h);
+    } else {
+      applyFlightForces(ball, h);
+      ball.x += ball.vx * h;
+      ball.y += ball.vy * h;
+      ball.z += ball.vz * h;
+    }
     if (prevZ > 0 && ball.z <= 0) {
       const t = prevZ / (prevZ - ball.z);
       const lineX = ball.x - ball.vx * h * (1 - t);
@@ -187,58 +184,165 @@ function stepBall(ball, dt, bodies) {
       events.push({ type: 'line', x: lineX, y: lineY });
       ball.inGoal = Math.abs(lineX) < PITCH.GOAL_HALF_WIDTH && lineY < PITCH.CROSSBAR;
     }
+    const before = events.length;
     collideFrame(ball, events);
     collideNet(ball, events);
     collideBodies(ball, bodies, events);
-    collideGround(ball, events);
+    // Un choque la saca de la linea dibujada: desde ahi manda la fisica.
+    if (events.length > before) ball.path = null;
+    if (!ball.path) collideGround(ball, events);
   }
   return events;
 }
 
-// Vuelo sin obstaculos ni piso: a que altura cruza la linea de gol. Sirve
-// para elegir la elevacion del tiro; la curva no cambia la altura, asi que
-// se ignora aca.
-function heightAtGoalLine(x, z, speed, yaw, pitch) {
-  const ball = createBall(x, z);
-  launchBall(ball, speed, yaw, pitch, 0);
-  for (let t = 0; t < 4; t += PHYSICS.STEP) {
-    applyFlightForces(ball, PHYSICS.STEP);
-    const prevZ = ball.z;
-    ball.x += ball.vx * PHYSICS.STEP;
-    ball.y += ball.vy * PHYSICS.STEP;
-    ball.z += ball.vz * PHYSICS.STEP;
-    if (ball.z <= 0) {
-      const f = prevZ / (prevZ - ball.z);
-      return ball.y - ball.vy * PHYSICS.STEP * (1 - f);
-    }
-    if (ball.vz >= 0) break;
+// ---------- Tiro dibujado con el dedo ----------
+//
+// La pelota recorre la linea dibujada: cada punto de pantalla se convierte en
+// un punto de la cancha eligiendo a que distancia (z) esta la pelota cuando
+// pasa por ahi. Con una recta sale un vuelo recto en 3D; con una curva, la
+// pelota se ve pasar por la curva. Siempre termina en la linea de gol, asi que
+// la potencia es automatica: solo depende de la distancia.
+const SHOT_PATH = {
+  SAMPLES: 240,
+  SMOOTH: 5, // muestras a cada lado que promedian el temblor del dedo
+  GRAB_RADIUS: 90, // px: si el dedo empieza asi de cerca, la linea es la del dedo tal cual
+  LOW_HEIGHT: 0.35, // m: altura de llegada si el trazo no alcanza el arco
+  TIME_BASE: 0.4, // s de vuelo = base + por metro
+  TIME_PER_METER: 0.03,
+  // Reparto del tiempo entre avanzar en la cancha y avanzar por la linea. Con 0
+  // (velocidad constante) media linea se recorre en un parpadeo por la perspectiva.
+  SCREEN_PACE: 0.35,
+  MIN_END_SPEED: 12, // m/s hacia el arco al llegar
+  MAX_END_SPEED: 32,
+};
+
+// Puntos a la misma distancia entre si a lo largo del trazo.
+function resamplePolyline(points, count) {
+  const at = [0];
+  for (let i = 1; i < points.length; i++) {
+    at.push(at[i - 1] + Math.hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y));
   }
-  return -Infinity;
+  const total = at[at.length - 1];
+  const out = [];
+  for (let k = 0, i = 1; k <= count; k++) {
+    const d = (total * k) / count;
+    while (i < points.length - 1 && at[i] < d) i++;
+    const f = at[i] > at[i - 1] ? (d - at[i - 1]) / (at[i] - at[i - 1]) : 0;
+    out.push({
+      x: points[i - 1].x + (points[i].x - points[i - 1].x) * f,
+      y: points[i - 1].y + (points[i].y - points[i - 1].y) * f,
+    });
+  }
+  return out;
 }
 
-// Elevacion (trayectoria baja, la natural de un remate) para que la pelota
-// cruce la linea a targetY. Un remate suave necesita mas elevacion para
-// llegar a la misma altura: de ahi sale el globo por encima de la barrera.
-const PITCH_MIN = -0.05;
-const PITCH_MAX = 0.75; // ~43 grados
+// Trazo del dedo -> linea de pantalla que va a seguir la pelota: sale de la
+// pelota, termina donde se solto el dedo y, si eso queda antes del arco, sigue
+// en la misma direccion hasta el. drawn: cuantos puntos son del dedo.
+function buildScreenLine(cam, ball, finger) {
+  const start = cam.project(ball.x, ball.y, ball.z);
+  const raw = resamplePolyline(finger, SHOT_PATH.SAMPLES);
+  const n = raw.length - 1;
+  const ox = start.x - raw[0].x;
+  const oy = start.y - raw[0].y;
+  const near = Math.hypot(ox, oy) <= SHOT_PATH.GRAB_RADIUS;
+  const line = raw.map((_, i) => {
+    const r = Math.min(SHOT_PATH.SMOOTH, i, n - i);
+    let x = 0;
+    let y = 0;
+    for (let k = i - r; k <= i + r; k++) { x += raw[k].x; y += raw[k].y; }
+    const keep = near ? 1 - i / n : 1;
+    return { x: x / (2 * r + 1) + ox * keep, y: y / (2 * r + 1) + oy * keep };
+  });
+  const drawn = line.length;
 
-function solveLaunchPitch(x, z, speed, yaw, targetY) {
-  let best = PITCH_MIN;
-  let bestY = -Infinity;
-  for (let p = PITCH_MIN; p <= PITCH_MAX; p += 0.025) {
-    const y = heightAtGoalLine(x, z, speed, yaw, p);
-    if (y > bestY) { best = p; bestY = y; }
+  const end = line[n];
+  if (cam.screenToPlaneZ(end.x, end.y, 0).y < SHOT_PATH.LOW_HEIGHT) {
+    const back = line[Math.floor(n * 0.75)];
+    let dx = end.x - back.x;
+    let dy = end.y - back.y;
+    const len = Math.hypot(dx, dy) || 1;
+    dx /= len;
+    dy /= len;
+    if (dy > -0.35) { dx = 0; dy = -1; } // el trazo termina de lado o bajando
+    let lo = 0;
+    let hi = 3000;
+    for (let i = 0; i < 30; i++) {
+      const mid = (lo + hi) / 2;
+      if (cam.screenToPlaneZ(end.x + dx * mid, end.y + dy * mid, 0).y < SHOT_PATH.LOW_HEIGHT) lo = mid;
+      else hi = mid;
+    }
+    line.push({ x: end.x + dx * hi, y: end.y + dy * hi });
   }
-  // Ni siquiera llega al arco: sale alta para que se vea quedarse corta.
-  if (bestY === -Infinity) return 0.6;
-  // No llega a esa altura con esta velocidad: sale con el angulo de mas alcance.
-  if (bestY < targetY) return best;
-  let lo = PITCH_MIN;
-  let hi = best;
-  for (let i = 0; i < 30; i++) {
-    const mid = (lo + hi) / 2;
-    if (heightAtGoalLine(x, z, speed, yaw, mid) < targetY) lo = mid;
-    else hi = mid;
+  return { line, drawn };
+}
+
+// Linea de pantalla -> recorrido en la cancha: puntos {t, x, y, z} hasta z=0.
+// bend: cuanto se aparta la linea de la recta (fraccion de su largo, + derecha).
+function buildShotPath(cam, ball, line) {
+  const pts = resamplePolyline(line, SHOT_PATH.SAMPLES);
+  const n = pts.length - 1;
+  const r = PITCH.BALL_RADIUS;
+  const end = cam.screenToPlaneZ(pts[n].x, pts[n].y, 0);
+  const d0 = cam.toCamera(ball.x, ball.y, ball.z).depth;
+  const d1 = cam.toCamera(end.x, end.y, 0).depth;
+  // En perspectiva, lo avanzado en pantalla (q) va con 1/profundidad; f es lo
+  // avanzado en la cancha (0 = pelota quieta, 1 = linea de gol).
+  const toPitch = (q) => (1 / (1 / d0 + q * (1 / d1 - 1 / d0)) - d0) / (d1 - d0);
+  const toScreen = (f) => (1 / (d0 + f * (d1 - d0)) - 1 / d0) / (1 / d1 - 1 / d0);
+
+  // Un punto dibujado sobre el cesped no puede estar mas lejos que ese cesped:
+  // de atras para adelante, lo mas avanzada que puede ir la pelota en cada uno.
+  const limit = new Array(n + 1).fill(1);
+  for (let i = n - 1; i >= 0; i--) {
+    const z = cam.screenToGroundZ(pts[i].x, pts[i].y, r);
+    const own = z === null || z <= 0 ? 1 : toScreen(Math.max(0, 1 - z / ball.z));
+    limit[i] = Math.min(limit[i + 1], own);
   }
-  return (lo + hi) / 2;
+
+  const dist = Math.hypot(end.x - ball.x, ball.z);
+  const duration = SHOT_PATH.TIME_BASE + SHOT_PATH.TIME_PER_METER * dist;
+  const cx = pts[n].x - pts[0].x;
+  const cy = pts[n].y - pts[0].y;
+  const chord = Math.hypot(cx, cy) || 1;
+  let bend = 0;
+  const points = pts.map((p, i) => {
+    const off = ((p.x - pts[0].x) * -cy + (p.y - pts[0].y) * cx) / (chord * chord);
+    if (Math.abs(off) > Math.abs(bend)) bend = off;
+    const u = i / n;
+    const f = i === n ? 1 : toPitch(Math.min(u, limit[i]));
+    const z = ball.z * (1 - f);
+    const w = cam.screenToPlaneZ(p.x, p.y, z);
+    const t = duration * ((1 - SHOT_PATH.SCREEN_PACE) * f + SHOT_PATH.SCREEN_PACE * u);
+    return { t, x: w.x, y: Math.max(r, w.y), z };
+  });
+  return { points, duration, bend, time: 0, index: 1 };
+}
+
+function followPath(ball, dt) {
+  const path = ball.path;
+  const pts = path.points;
+  path.time += dt;
+  while (path.index < pts.length - 1 && pts[path.index].t < path.time) path.index++;
+  const a = pts[path.index - 1];
+  const b = pts[path.index];
+  const f = Math.min(1, (path.time - a.t) / Math.max(1e-6, b.t - a.t));
+  ball.x = a.x + (b.x - a.x) * f;
+  ball.y = a.y + (b.y - a.y) * f;
+  ball.z = a.z + (b.z - a.z) * f;
+
+  // Velocidad para cuando choque o llegue: la media del ultimo tramo.
+  let k = path.index - 1;
+  while (k > 0 && b.t - pts[k].t < 0.06) k--;
+  const span = Math.max(1e-3, b.t - pts[k].t);
+  ball.vx = (b.x - pts[k].x) / span;
+  ball.vy = (b.y - pts[k].y) / span;
+  ball.vz = Math.min(-SHOT_PATH.MIN_END_SPEED, (b.z - pts[k].z) / span);
+  const tooFast = ballSpeed(ball) / SHOT_PATH.MAX_END_SPEED;
+  if (tooFast > 1) { ball.vx /= tooFast; ball.vy /= tooFast; ball.vz /= tooFast; }
+
+  if (path.time >= path.duration) {
+    ball.path = null; // cruzo la linea: sigue la fisica
+    ball.z = -1e-3;
+  }
 }

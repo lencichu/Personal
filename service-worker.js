@@ -1,4 +1,4 @@
-const CACHE_NAME = 'flick-kick-family-v5';
+const CACHE_NAME = 'flick-kick-family-v6';
 const APP_SHELL = [
   './',
   './index.html',

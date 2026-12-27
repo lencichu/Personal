@@ -29,27 +29,15 @@ const WALL = {
   TEXTURE_METERS: 1.85 / 0.87,
 };
 
-// Gesto -> tiro. Velocidades en m/s.
+// Gesto -> tiro: la pelota sigue la linea dibujada (ver ShotPhysics.js).
 const SHOT = {
   MIN_DRAG: 30, // px de juego hacia arriba para que cuente como tiro
-  MAX_DRAG: 260,
-  SPEED_MIN: 15,
-  SPEED_MAX: 30,
-  // Velocidad del dedo (px de juego por ms) en el tramo final del gesto. Un
-  // arrastre lento da un toque suave (globo); un flick rapido, un remate.
-  FLICK_WINDOW_MS: 100,
-  FLICK_SLOW: 0.4,
-  FLICK_FAST: 2.8,
-  // A que altura cruza la linea: la marca donde se suelta el dedo sobre el arco.
-  AIM_MIN_HEIGHT: 0.4,
-  AIM_MAX_HEIGHT: 6,
-  AIM_MAX_SIDE: 10,
-  MAX_CURL: 38, // rad/s de giro con la curva maxima del dedo
-  CURVE_ANGLE_REF: Phaser.Math.DegToRad(40),
   MIN_POINT_SPACING: 4,
   TIMEOUT: 5, // s: si nada lo resolvio antes, el tiro quedo corto
   STOPPED_SPEED: 0.4,
-  CURL_BONUS: 12, // giro desde el que el gol cuenta como "con efecto"
+  BEND_BONUS: 0.08, // curva (fraccion del largo) desde la que el gol cuenta como "con efecto"
+  BEND_TO_SPIN: 100, // rad/s de giro que conserva la pelota al dejar la linea
+  MAX_SPIN: 20,
 };
 
 // Puntos extra del modo 1 jugador: +1 por escuadra y +1 por gol con efecto.
@@ -64,13 +52,6 @@ const HIGH_SCORE_KEY = 'flickKickFamily_highScore';
 // Orden de dibujo: lo mas cercano a la camara (z mayor) va arriba.
 const depthForZ = (z) => 100 + z * 10;
 const DEPTH = { BACKDROP: 0, AIM: 900, HUD: 1000, OVERLAY: 2000 };
-
-// Hora del toque segun el propio evento, no la de cuando lo procesamos: si
-// varios movimientos se procesan en el mismo cuadro, con performance.now()
-// parecerian instantaneos y la velocidad del flick saldria mal.
-function eventTime(pointer) {
-  return pointer.event && pointer.event.timeStamp ? pointer.event.timeStamp : performance.now();
-}
 
 // navigator.vibrate no existe en todos los navegadores (iOS Safari, por
 // ejemplo, no lo soporta nunca); el chequeo evita que reviente ahi.
@@ -714,154 +695,66 @@ class GameScene extends Phaser.Scene {
   onPointerDown(pointer) {
     if (!this.canShoot || this.paused) return;
     this.dragging = true;
-    this.dragStart = { x: pointer.x, y: pointer.y };
-    this.dragPoints = [{ x: pointer.x, y: pointer.y, t: eventTime(pointer) }];
+    this.dragPoints = [{ x: pointer.x, y: pointer.y }];
   }
 
   onPointerMove(pointer) {
     if (!this.dragging) return;
-
-    const last = this.dragPoints[this.dragPoints.length - 1];
-    if (Phaser.Math.Distance.Between(last.x, last.y, pointer.x, pointer.y) >= SHOT.MIN_POINT_SPACING) {
-      this.dragPoints.push({ x: pointer.x, y: pointer.y, t: eventTime(pointer) });
-    }
-
-    const up = this.dragStart.y - pointer.y;
-    const curveNorm = this.computeCurveNorm(this.dragPoints);
-    const ballOnScreen = this.camera3d.project(this.ball.x, this.ball.y, this.ball.z);
-
-    this.aimGraphics.clear();
-    if (up > 10 && ballOnScreen) {
-      const ready = up >= SHOT.MIN_DRAG;
-      // Amarillo = tiro recto, celeste/naranja = curva hacia un lado u otro.
-      const curveColor = curveNorm > 0.08 ? 0x4fc3f7 : curveNorm < -0.08 ? 0xff8a65 : 0xffe066;
-      const color = ready ? curveColor : 0x888888;
-
-      this.aimGraphics.lineStyle(4, color, 0.9);
-      this.aimGraphics.beginPath();
-      this.aimGraphics.moveTo(ballOnScreen.x, ballOnScreen.y);
-      for (const p of this.dragPoints) {
-        this.aimGraphics.lineTo(ballOnScreen.x + (p.x - this.dragStart.x), ballOnScreen.y + (p.y - this.dragStart.y));
-      }
-      this.aimGraphics.strokePath();
-    }
+    this.addDragPoint(pointer);
+    this.drawShotLine(this.shotLine());
   }
 
   onPointerUp(pointer) {
     if (!this.dragging) return;
     this.dragging = false;
-    this.aimGraphics.clear();
-
-    const points = this.dragPoints;
-    this.dragPoints = [];
-    const end = { x: pointer.x, y: pointer.y };
-    const up = this.dragStart.y - end.y;
-    if (up < SHOT.MIN_DRAG) return;
-
-    const length = Phaser.Math.Distance.Between(this.dragStart.x, this.dragStart.y, end.x, end.y);
-    const lengthNorm = Phaser.Math.Clamp((length - SHOT.MIN_DRAG) / (SHOT.MAX_DRAG - SHOT.MIN_DRAG), 0, 1);
-    const flickNorm = Phaser.Math.Clamp(
-      (this.computeFlickSpeed(points) - SHOT.FLICK_SLOW) / (SHOT.FLICK_FAST - SHOT.FLICK_SLOW),
-      0,
-      1,
-    );
-    const power = Phaser.Math.Clamp(lengthNorm * 0.3 + flickNorm * 0.7, 0, 1);
-    const aim = this.aimFromSwipe(this.dragStart, end);
-
-    this.shoot({
-      speed: Phaser.Math.Linear(SHOT.SPEED_MIN, SHOT.SPEED_MAX, power),
-      aimX: aim.x,
-      aimY: aim.y,
-      curl: this.computeCurveNorm(points) * SHOT.MAX_CURL,
-    });
+    this.addDragPoint(pointer);
+    const shot = this.shotLine();
+    this.drawShotLine(shot);
+    // La linea se desvanece mientras la pelota la recorre.
+    this.tweens.add({ targets: this.aimGraphics, alpha: 0, duration: 700 });
+    if (shot) this.shoot(shot.line);
   }
 
-  // El dedo apunta: la direccion del trazo, prolongada desde la pelota hasta
-  // la linea de gol en pantalla, da a que lado va; el punto donde se suelta
-  // el dedo, sobre el arco, da a que altura cruza (si se suelta antes de
-  // llegar al arco, va baja; si se suelta por encima del travesaño, se va).
-  aimFromSwipe(start, end) {
-    const cam = this.camera3d;
-    const ball = cam.project(this.ball.x, this.ball.y, this.ball.z);
-    // Donde la direccion del gesto, saliendo de la pelota, corta la linea de
-    // gol en pantalla (con la camara girada la linea queda inclinada).
-    const a = cam.project(-SHOT.AIM_MAX_SIDE, 0, 0);
-    const c = cam.project(SHOT.AIM_MAX_SIDE, 0, 0);
-    const dx = end.x - start.x;
-    const dy = end.y - start.y;
-    const ex = c.x - a.x;
-    const ey = c.y - a.y;
-    const den = dx * ey - dy * ex;
-    const s = den === 0 ? 0 : ((a.x - ball.x) * ey - (a.y - ball.y) * ex) / den;
-    const side = cam.screenToGoalPlane(ball.x + dx * s, ball.y + dy * s).x;
-    const height = cam.screenToGoalPlane(end.x, end.y).y;
-    return {
-      x: Phaser.Math.Clamp(side, -SHOT.AIM_MAX_SIDE, SHOT.AIM_MAX_SIDE),
-      y: Phaser.Math.Clamp(height, SHOT.AIM_MIN_HEIGHT, SHOT.AIM_MAX_HEIGHT),
-    };
-  }
-
-  // Velocidad del tramo final del gesto (los ultimos FLICK_WINDOW_MS antes
-  // de soltar), en px/ms.
-  computeFlickSpeed(points) {
-    if (!points || points.length < 2) return 0;
-
-    const last = points[points.length - 1];
-    let ref = points[0];
-    for (let i = points.length - 1; i >= 0; i--) {
-      ref = points[i];
-      if (last.t - points[i].t >= SHOT.FLICK_WINDOW_MS) break;
+  addDragPoint(pointer) {
+    const last = this.dragPoints[this.dragPoints.length - 1];
+    if (Phaser.Math.Distance.Between(last.x, last.y, pointer.x, pointer.y) >= SHOT.MIN_POINT_SPACING) {
+      this.dragPoints.push({ x: pointer.x, y: pointer.y });
     }
-
-    const dt = last.t - ref.t;
-    if (dt < 8) return 0;
-
-    const dist = Phaser.Math.Distance.Between(ref.x, ref.y, last.x, last.y);
-    return dist / dt;
   }
 
-  // Compara hacia donde apunta la primera mitad del gesto contra la segunda
-  // mitad: el angulo firmado entre esas dos direcciones es cuanto "giro" el
-  // dedo. Girar hacia la derecha da curva a la derecha, sin importar de que
-  // lado de la linea recta inicio-fin haya quedado el trazo (una curva
-  // natural, que se va cerrando hacia un lado sin volver al centro, cae del
-  // lado contrario de esa linea recta, por eso comparar contra ella daba el
-  // efecto invertido).
-  computeCurveNorm(points) {
-    if (!points || points.length < 3) return 0;
+  // Linea que seguiria la pelota con el trazo actual, o null si es muy corto.
+  shotLine() {
+    const points = this.dragPoints;
+    if (points[0].y - points[points.length - 1].y < SHOT.MIN_DRAG) return null;
+    return buildScreenLine(this.camera3d, this.ball, points);
+  }
 
-    const first = points[0];
-    const mid = points[Math.floor(points.length / 2)];
-    const last = points[points.length - 1];
-
-    const dir1x = mid.x - first.x;
-    const dir1y = mid.y - first.y;
-    const dir2x = last.x - mid.x;
-    const dir2y = last.y - mid.y;
-
-    const len1 = Math.hypot(dir1x, dir1y);
-    const len2 = Math.hypot(dir2x, dir2y);
-    if (len1 < 1 || len2 < 1) return 0;
-
-    const cross = dir1x * dir2y - dir1y * dir2x;
-    const dot = dir1x * dir2x + dir1y * dir2y;
-    const turnAngle = Math.atan2(cross, dot);
-
-    return Phaser.Math.Clamp(turnAngle / SHOT.CURVE_ANGLE_REF, -1, 1);
+  // Lo dibujado va marcado; lo que se completa solo hasta el arco, tenue.
+  drawShotLine(shot) {
+    const g = this.aimGraphics;
+    this.tweens.killTweensOf(g);
+    g.clear().setAlpha(1);
+    if (!shot) return;
+    const stroke = (points, width, color, alpha) => {
+      g.lineStyle(width, color, alpha);
+      g.beginPath();
+      g.moveTo(points[0].x, points[0].y);
+      for (const p of points.slice(1)) g.lineTo(p.x, p.y);
+      g.strokePath();
+    };
+    const finger = shot.line.slice(0, shot.drawn);
+    stroke(finger, 8, 0xffe066, 0.25);
+    stroke(finger, 4, 0xffe066, 0.95);
+    if (shot.line.length > shot.drawn) stroke(shot.line.slice(shot.drawn - 1), 3, 0xffffff, 0.45);
   }
 
   // ---------- Tiro ----------
 
-  // aimX/aimY: punto del plano de la linea de gol (m) por donde cruzaria sin
-  // efecto. La elevacion se calcula para pasar por ahi: un toque suave sale
-  // mas levantado (y puede pasar por encima de la barrera), un remate fuerte
-  // sale mas tendido.
-  shoot({ speed, aimX, aimY, curl }) {
+  shoot(line) {
     const b = this.ball;
-    const yaw = Math.atan2(aimX - b.x, b.z);
-    const pitch = solveLaunchPitch(b.x, b.z, speed, yaw, aimY);
-    launchBall(b, speed, yaw, pitch, curl);
-    this.shotCurl = curl;
+    b.path = buildShotPath(this.camera3d, b, line);
+    this.shotBend = b.path.bend;
+    b.curl = Phaser.Math.Clamp(-this.shotBend * SHOT.BEND_TO_SPIN, -SHOT.MAX_SPIN, SHOT.MAX_SPIN);
     this.lastLine = null;
     if (this.keeperMode === 'dive') {
       const r = Math.random();
@@ -908,7 +801,7 @@ class GameScene extends Phaser.Scene {
       const bonus = [];
       const line = this.lastLine;
       if (line && Math.abs(line.x) > TOP_CORNER.MIN_X && line.y > TOP_CORNER.MIN_Y) bonus.push('ESCUADRA');
-      if (Math.abs(this.shotCurl || 0) >= SHOT.CURL_BONUS) bonus.push('EFECTO');
+      if (Math.abs(this.shotBend || 0) >= SHOT.BEND_BONUS) bonus.push('EFECTO');
       const points = 1 + bonus.length;
       this.goals += 1;
       this.score += points;

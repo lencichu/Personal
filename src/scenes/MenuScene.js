@@ -9,9 +9,9 @@ const MENU = {
   PLAY_Y: 0.78,
   STEPS_Y: 0.89,
   STEPS: [
-    'Desliza el dedo hacia la portería',
-    'Rápido = fuerte · lento = globo',
-    'Curva el dedo para dar efecto',
+    'Dibuja el tiro con el dedo',
+    'El balón sigue tu línea',
+    'Rodea la barrera y busca la escuadra',
   ],
 };
 
