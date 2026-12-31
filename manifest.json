@@ -1,7 +1,7 @@
 {
-  "name": "Enzo Futbol Total",
+  "name": "Enzo Fútbol Total",
   "short_name": "Enzo",
-  "description": "Juego de futbol tactil personalizado para Enzo",
+  "description": "Juego de fútbol táctil",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
