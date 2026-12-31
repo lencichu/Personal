@@ -47,7 +47,20 @@ const TOP_CORNER = { MIN_X: 2.6, MIN_Y: 1.6 };
 const RESET_DELAY_MS = 1500;
 const COMBO_RESET_DELAY_MS = 2000;
 const START_LIVES = 3;
-const MAX_LIVES = 5; // cada 3 goles seguidos se recupera una vida, hasta 5
+// Cada 3 goles seguidos y cada diana dan una vida, sin tope. En el marcador
+// caben 5 balones; las demas se suman al lado ("+2").
+const LIFE_SLOTS = 5;
+
+// Diana del modo 1 jugador: cuelga en el arco cada EVERY tiros. Vale si la
+// pelota la toca directa (sin pegar antes en el palo ni en nadie).
+const TARGET = {
+  EVERY: 5,
+  RADIUS: 0.45, // m
+  MIN_X: 1.5, // lejos del centro, donde suele estar el arquero
+  MAX_X: 3.05,
+  MIN_Y: 0.6,
+  MAX_Y: 1.85,
+};
 const HIGH_SCORE_KEY = 'flickKickFamily_highScore';
 
 // Orden de dibujo: lo mas cercano a la camara (z mayor) va arriba.
@@ -130,7 +143,9 @@ class GameScene extends Phaser.Scene {
     this.lives = START_LIVES;
     // La escena se reutiliza entre partidas: olvidar los textos ya destruidos.
     this.distText = null;
-    this.pendingLifeSlot = null;
+    this.pendingLives = 0; // ganadas cuyo balon todavia va volando al marcador
+    this.shots = 0;
+    this.target = null;
     this.streak = 0;
     this.highScore = parseInt(localStorage.getItem(HIGH_SCORE_KEY) || '0', 10);
     this.difficulty = getDifficulty(0);
@@ -168,6 +183,7 @@ class GameScene extends Phaser.Scene {
     this.pitchLines = this.add.graphics().setDepth(DEPTH.BACKDROP - 1);
     this.netGraphics = this.add.graphics().setDepth(depthForZ(-PITCH.NET_DEPTH));
     this.frameGraphics = this.add.graphics().setDepth(depthForZ(0));
+    this.targetGraphics = this.createTargetGraphics().setDepth(depthForZ(0) - 1);
 
     const keeperKey = keeperTexture(this.duel ? this.duel.players[1] : CHARACTERS[0]);
     this.keeperSprite = this.add.image(0, 0, keeperKey).setOrigin(0.5, KEEPER.FEET_ORIGIN_Y);
@@ -380,10 +396,60 @@ class GameScene extends Phaser.Scene {
     this.setupKeeper();
     this.drawBackdrop();
     this.drawGoal();
+    this.placeTarget();
     this.ballMoving = false;
     this.ballRotation = 0;
     this.syncBallVisual();
     if (this.distText) this.updateHud();
+  }
+
+  // Se dibuja con 100 px de radio y se escala a su tamaño en el arco.
+  createTargetGraphics() {
+    const g = this.add.graphics().setVisible(false);
+    [[100, 0xffffff], [84, 0xe02b2b], [62, 0xffffff], [42, 0xe02b2b], [20, 0xffe066]].forEach(([r, color]) =>
+      g.fillStyle(color, 1).fillCircle(0, 0, r),
+    );
+    return g;
+  }
+
+  placeTarget() {
+    this.tweens.killTweensOf(this.targetGraphics);
+    this.target = null;
+    this.targetGraphics.setVisible(false);
+    if (this.duel || (this.shots + 1) % TARGET.EVERY !== 0) return;
+    // Al azar, pero sin que la tape la barrera vista desde la pelota.
+    let spot;
+    for (let i = 0; i < 40; i++) {
+      spot = {
+        x: Phaser.Math.FloatBetween(TARGET.MIN_X, TARGET.MAX_X) * (Math.random() < 0.5 ? -1 : 1),
+        y: Phaser.Math.FloatBetween(TARGET.MIN_Y, TARGET.MAX_Y),
+      };
+      if (!this.hiddenByWall(spot)) break;
+    }
+    this.target = spot;
+    const p = this.camera3d.project(spot.x, spot.y, 0);
+    const scale = (TARGET.RADIUS * p.scale) / 100;
+    this.targetGraphics.setVisible(true).setAlpha(1).setPosition(p.x, p.y).setScale(scale);
+    this.tweens.add({ targets: this.targetGraphics, scale: scale * 1.1, duration: 450, yoyo: true, repeat: -1, ease: 'Sine.InOut' });
+  }
+
+  hiddenByWall({ x, y }) {
+    const t = this.camera3d.project(x, y, 0);
+    const r = TARGET.RADIUS * t.scale;
+    return this.wallMembers.some((m) => {
+      const feet = this.camera3d.project(m.x, 0, m.z);
+      const top = this.camera3d.project(m.x, WALL.HEIGHT, m.z);
+      return Math.abs(t.x - feet.x) < WALL.HALF_WIDTH * feet.scale + r && t.y + r > top.y;
+    });
+  }
+
+  hitTarget() {
+    const line = this.lastLine;
+    return (
+      !!this.target &&
+      !this.shotDeflected &&
+      Math.hypot(line.x - this.target.x, line.y - this.target.y) <= TARGET.RADIUS + PITCH.BALL_RADIUS
+    );
   }
 
   // Caras al azar en cada tiro: la barrera toma del principio de la lista y el
@@ -561,11 +627,20 @@ class GameScene extends Phaser.Scene {
 
     // De derecha a izquierda, las 5 casillas posibles.
     this.lifeIcons = [];
-    for (let i = 0; i < MAX_LIVES; i++) {
+    for (let i = 0; i < LIFE_SLOTS; i++) {
       this.lifeIcons.push(this.add.image(FIELD_WIDTH - 24 - i * 28, 44, 'ball').setScale(0.0875));
     }
 
-    hud.push(this.scoreText, this.highScoreText, ...this.lifeIcons);
+    this.extraLivesText = this.add
+      .text(FIELD_WIDTH - 24 - LIFE_SLOTS * 28 + 10, 44, '', {
+        fontFamily: 'Arial, sans-serif',
+        fontSize: '18px',
+        fontStyle: 'bold',
+        color: '#ffe066',
+      })
+      .setOrigin(1, 0.5);
+
+    hud.push(this.scoreText, this.highScoreText, this.extraLivesText, ...this.lifeIcons);
   }
 
   // Marcador de la tanda: escudo y goles de cada uno a los costados, con
@@ -633,8 +708,10 @@ class GameScene extends Phaser.Scene {
     this.highScoreText.setText(String(this.highScore));
     // Siempre se ven las 5 casillas: encendidas las vidas que tienes y
     // apagadas las que se pueden ganar (o se han perdido).
+    const shown = this.lives - this.pendingLives;
+    this.extraLivesText.setText(shown > LIFE_SLOTS ? `+${shown - LIFE_SLOTS}` : '');
     this.lifeIcons.forEach((icon, i) => {
-      const on = i < this.lives && i !== this.pendingLifeSlot;
+      const on = i < shown;
       icon.setTint(on ? 0xffffff : 0x1a1a1a);
       icon.setAlpha(on ? 1 : 0.35);
     });
@@ -785,6 +862,8 @@ class GameScene extends Phaser.Scene {
     this.shotBend = b.path.bend;
     b.curl = Phaser.Math.Clamp(-this.shotBend * SHOT.BEND_TO_SPIN, -SHOT.MAX_SPIN, SHOT.MAX_SPIN);
     this.lastLine = null;
+    this.shotDeflected = false;
+    this.shots += 1;
     if (this.keeperMode === 'dive') {
       const r = Math.random();
       const dir = r < DIVE.STAY_CHANCE ? 0 : r < (1 + DIVE.STAY_CHANCE) / 2 ? -1 : 1;
@@ -802,7 +881,10 @@ class GameScene extends Phaser.Scene {
 
   handleBallEvents(events) {
     for (const e of events) {
-      if (e.type === 'woodwork' && e.speed > 2) this.sfx.kick();
+      if (e.type === 'woodwork') {
+        this.shotDeflected = true;
+        if (e.speed > 2) this.sfx.kick();
+      }
       if (this.shotResolved) continue;
       if (e.type === 'body') {
         this.resolveShot(e.id === 'keeper' ? 'saved' : 'blocked');
@@ -832,6 +914,11 @@ class GameScene extends Phaser.Scene {
       if (line && Math.abs(line.x) > TOP_CORNER.MIN_X && line.y > TOP_CORNER.MIN_Y) bonus.push('ESCUADRA');
       if (Math.abs(this.shotBend || 0) >= SHOT.BEND_BONUS) bonus.push('EFECTO');
       const points = 1 + bonus.length;
+      const target = this.hitTarget();
+      if (target) {
+        this.gainLife(this.streak % 3 === 2 ? 500 : 0); // si coincide con la racha, una detras de otra
+        this.fx.burst(this.targetGraphics);
+      }
       this.goals += 1;
       this.score += points;
       this.streak += 1;
@@ -842,21 +929,22 @@ class GameScene extends Phaser.Scene {
 
       if (this.streak > 0 && this.streak % 3 === 0) {
         comboTriggered = true;
-        const extraLife = this.lives < MAX_LIVES;
-        if (extraLife) this.lives += 1;
-        this.showComboCelebration(this.streak, extraLife);
+        this.gainLife();
+        this.fx.celebrate(`¡${this.streak} SEGUIDOS!${target ? '\n¡Y DIANA!' : ''}`);
         this.sfx.combo();
         vibrate([40, 30, 60]);
       } else {
-        this.showMessage(bonus.length ? `¡GOL! +${points}\n${bonus.join(' + ')}` : '¡GOL!', '#ffe066');
-        this.sfx.goal();
+        const title = target ? '¡DIANA! +1 VIDA' : bonus.length ? `¡GOL! +${points}` : '¡GOL!';
+        this.showMessage(bonus.length ? `${title}\n${bonus.join(' + ')}` : title, '#ffe066');
+        if (target) this.sfx.combo();
+        else this.sfx.goal();
         vibrate([30, 40, 30]);
       }
     } else {
       this.streak = 0;
       this.lives -= 1;
       this.showMessage(MISS_LABELS[outcome] || 'FALLO', '#ff6b6b');
-      if (this.lives >= 0) this.fx.lifeLost(this.lifeIcons[this.lives]);
+      if (this.lives >= 0) this.fx.lifeLost(this.lifeIcons[Math.min(this.lives, LIFE_SLOTS - 1)]);
       this.sfx.miss();
       vibrate(25);
     }
@@ -864,7 +952,7 @@ class GameScene extends Phaser.Scene {
     this.updateHud();
     // La pelota sigue con su fisica (rebota en el arquero, cae en la red...)
     // hasta que se prepara el siguiente tiro.
-    this.time.delayedCall(comboTriggered ? COMBO_RESET_DELAY_MS : RESET_DELAY_MS, () => this.afterShot());
+    this.time.delayedCall(comboTriggered || this.pendingLives ? COMBO_RESET_DELAY_MS : RESET_DELAY_MS, () => this.afterShot());
   }
 
   resolveDuelShot(outcome) {
@@ -909,17 +997,18 @@ class GameScene extends Phaser.Scene {
     this.fx.banner(text, color);
   }
 
-  // Racha de goles seguidos: rayos, confeti y cartel; si toca vida extra, un
-  // balon vuela hasta su casilla, que no se enciende hasta que llega.
-  showComboCelebration(streakCount, extraLife) {
-    this.fx.celebrate(`¡${streakCount} SEGUIDOS!`);
-    if (!extraLife) return;
-    const slot = this.lives - 1;
-    this.pendingLifeSlot = slot;
-    this.fx.lifeGained(this.lifeIcons[slot], () => {
-      this.pendingLifeSlot = null;
-      this.updateHud();
-    });
+  // Vida extra: un balon vuela hasta su casilla, que no se enciende (ni sube
+  // la cuenta) hasta que llega.
+  gainLife(delay = 0) {
+    this.lives += 1;
+    this.pendingLives += 1;
+    const slot = this.lifeIcons[Math.min(this.lives, LIFE_SLOTS) - 1];
+    this.time.delayedCall(delay, () =>
+      this.fx.lifeGained(slot, () => {
+        this.pendingLives -= 1;
+        this.updateHud();
+      }),
+    );
   }
 
   afterShot() {
@@ -937,7 +1026,10 @@ class GameScene extends Phaser.Scene {
     const levelUp = next.tier > this.difficulty.tier;
     this.difficulty = next;
     this.placeBallForShot();
-    if (levelUp) this.showMessage(`NIVEL ${next.tier + 1}`, '#7fdcff');
+    const notice = [];
+    if (levelUp) notice.push(`NIVEL ${next.tier + 1}`);
+    if (this.target) notice.push('¡DIANA = +1 VIDA!');
+    if (notice.length) this.showMessage(notice.join('\n'), '#7fdcff');
     this.canShoot = true;
   }
 

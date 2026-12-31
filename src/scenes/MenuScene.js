@@ -11,7 +11,7 @@ const MENU = {
   STEPS: [
     'Dibuja el tiro: ¡tienes 1,5 segundos!',
     'Una curva da efecto, el zigzag no vale',
-    'Rodea la barrera y busca la escuadra',
+    'Cada 5 tiros, una diana: ¡+1 vida!',
   ],
 };
 

@@ -139,6 +139,27 @@ class GameFx {
     this.banner(text, '#ffe066', { hold: 1000, big: true });
   }
 
+  // La diana acertada: crece, se apaga y suelta confeti desde su sitio.
+  burst(target) {
+    const scene = this.scene;
+    scene.tweens.killTweensOf(target);
+    scene.tweens.add({ targets: target, scale: target.scaleX * 2, alpha: 0, duration: 420, ease: 'Cubic.Out' });
+    this.ring(target.x, target.y, 0xffe066);
+    const bits = scene.add.particles(target.x, target.y, 'fx_confetti', {
+      speed: { min: 80, max: 240 },
+      angle: { min: 0, max: 360 },
+      gravityY: 300,
+      lifespan: 900,
+      rotate: { min: 0, max: 360 },
+      alpha: { start: 1, end: 0 },
+      tint: [0xe02b2b, 0xffffff, 0xffe066],
+      emitting: false,
+    });
+    bits.setDepth(this.depth - 1);
+    bits.explode(30);
+    scene.time.delayedCall(1000, () => bits.destroy());
+  }
+
   // Un balon con halo aparece en el centro, crece y vuela en curva hasta
   // la casilla; al llegar llama a onArrive (que enciende la casilla) y hace
   // un anillo de brillo y un "+1".
